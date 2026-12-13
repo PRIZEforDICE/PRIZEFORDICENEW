@@ -348,7 +348,7 @@ export function AdminFansubManager() {
           </button>
 
           <a
-            href="/extension/fansub"
+            href="/fansub"
             target="_blank"
             rel="noreferrer"
             className="h-9 px-3.5 rounded-lg border border-[#E6E3EF] dark:border-[#282438] text-xs font-medium text-[#4930A8] dark:text-[#DFD5FF] inline-flex items-center gap-1.5 hover:border-[#6D4AFF] transition-colors whitespace-nowrap"
@@ -538,6 +538,9 @@ export function AdminFansubManager() {
                         {cat}
                       </option>
                     ))}
+                    {!FANSUB_CATEGORIES.includes(formState.category) && (
+                      <option value={formState.category}>{formState.category}</option>
+                    )}
                   </select>
                 </div>
 

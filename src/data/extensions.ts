@@ -3,7 +3,6 @@ import {
   DiceLiveCounterItem,
   ExtensionSlug,
 } from '../types/cms';
-import { FANSUB_MAINTENANCE_ENABLED } from './fansubDefaults';
 
 export const extensionMenuCards: {
   slug: ExtensionSlug;
@@ -30,16 +29,6 @@ export const extensionMenuCards: {
       'ระบบติดตามยอดวิว Music Video อย่างเป็นทางการของวง DICE จาก YouTube Data API v3 อัปเดตอัตโนมัติทุก 60 วินาที พร้อมกราฟการเติบโต',
     href: '/extension/dice-live-count',
     badge: 'เปิดใช้งานแล้ว',
-  },
-  {
-    slug: 'fansub',
-    title: 'FANSUB',
-    subtitle: 'Subtitles by PRIZE FOR DICE',
-    description: FANSUB_MAINTENANCE_ENABLED
-      ? 'หน้า FANSUB อยู่ระหว่างปิดปรับปรุงชั่วคราว (เปิดให้เฉพาะผู้ดูแลระบบเข้าชมและจัดการเนื้อหาเท่านั้น)'
-      : 'คลังวิดีโอแฟนซับวง DICE พร้อมคำบรรยายภาษาไทย (THAI SUB) และภาษาอังกฤษ (ENG SUB) รองรับทั้ง YouTube CC และไฟล์ซับ .SRT/.VTT',
-    href: '/extension/fansub',
-    badge: FANSUB_MAINTENANCE_ENABLED ? 'ปิดปรับปรุง (Admin Only)' : 'เปิดใช้งานแล้ว',
   },
 ];
 

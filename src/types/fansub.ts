@@ -1,4 +1,11 @@
-export type FansubCategory = 'LIVE' | 'VARIETY' | 'BEHIND THE SCENES' | 'SPECIAL';
+export type FansubCategory =
+  | 'VARIETY'
+  | 'BEHIND THE SCENES'
+  | 'INTERVIEWS'
+  | 'SPECIAL CONTENT'
+  | 'SHORT CLIPS'
+  | 'LIVE'
+  | 'SPECIAL';
 
 export type FansubSubLang = 'TH' | 'EN';
 

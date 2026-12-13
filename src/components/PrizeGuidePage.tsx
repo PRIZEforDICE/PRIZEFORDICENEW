@@ -146,7 +146,7 @@ const MAIN_MENUS: MenuGuideItem[] = [
     id: 'menu-documentary',
     title: 'Documentary — สารคดีน้องไดซ์',
     description: 'ย้อนชมเรื่องราวและเส้นทางของน้องไดซ์ผ่านสารคดี',
-    href: '/documentary',
+    href: 'https://documentary.prizefordice.com',
     icon: Film,
   },
   {

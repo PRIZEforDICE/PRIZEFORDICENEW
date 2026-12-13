@@ -39,7 +39,11 @@ export interface RegisterFansubDeps {
   sanitizeText: (raw: unknown, maxLen: number) => string;
 }
 
-const VALID_CATEGORIES = new Set<FansubCategory>(FANSUB_CATEGORIES);
+const VALID_CATEGORIES = new Set<FansubCategory>([
+  ...FANSUB_CATEGORIES,
+  'LIVE',
+  'SPECIAL',
+]);
 
 function sanitizeSafeAssetUrl(raw: unknown): string {
   if (typeof raw !== 'string') return '';
@@ -64,8 +68,9 @@ function sanitizeSafeAssetUrl(raw: unknown): string {
 }
 
 function normalizeCategory(raw: unknown): FansubCategory {
-  const val = String(raw || '').trim().toUpperCase() as FansubCategory;
-  return VALID_CATEGORIES.has(val) ? val : 'VARIETY';
+  const val = String(raw || '').trim().toUpperCase();
+  if (val === 'SPECIAL') return 'SPECIAL CONTENT';
+  return VALID_CATEGORIES.has(val as FansubCategory) ? (val as FansubCategory) : 'VARIETY';
 }
 
 function normalizeSubtitles(raw: unknown): FansubSubLang[] {

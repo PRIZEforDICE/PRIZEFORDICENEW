@@ -114,11 +114,6 @@ const WorksSection = lazyWithRetry(() =>
 const AboutWebsitePage = lazyWithRetry(() =>
   import('./components/AboutWebsitePage').then((m) => ({ default: m.AboutWebsitePage }))
 );
-const AncientTomeDocumentary = lazyWithRetry(() =>
-  import('./components/AncientTomeDocumentary').then((m) => ({
-    default: m.AncientTomeDocumentary,
-  }))
-);
 const ContactPage = lazyWithRetry(() =>
   import('./components/ContactPage').then((m) => ({ default: m.ContactPage }))
 );
@@ -739,7 +734,6 @@ function AppContent() {
       pathname === '/dice-live-count' ||
       pathname === '/extension/dice-live-count' ||
       pathname === '/letter-to-sonray' ||
-      pathname === '/documentary' ||
       pathname === '/dicetube' ||
       pathname === '/little-galaxy' ||
       pathname.startsWith('/little-galaxy/') ||
@@ -829,14 +823,20 @@ function AppContent() {
     canonicalEl.href = canonicalUrl;
   }, [pathname, activeArticle, activeEvent, news, schedules]);
 
+  const isFansubRoute =
+    pathname === '/extension/fansub' ||
+    pathname.startsWith('/extension/fansub/') ||
+    pathname === '/fansub' ||
+    pathname.startsWith('/fansub/');
+
   useEffect(() => {
     const root = document.documentElement;
-    if (isDark) {
+    if (isDark || isFansubRoute) {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-  }, [isDark]);
+  }, [isDark, isFansubRoute]);
 
   useEffect(() => {
     const onPopState = () => {
@@ -1468,31 +1468,24 @@ function AppContent() {
             onNavigateAdminLogin={handleNavigateAdminLogin}
           />
         </Suspense>
-      ) : pathname === '/documentary' ? (
-        <Suspense fallback={<div className="min-h-screen bg-[#0D0B12]" />}>
-          <AncientTomeDocumentary standalone />
-        </Suspense>
       ) : pathname === '/little-galaxy' ||
         pathname === '/memory-chain' ||
         pathname.startsWith('/memory-chain/') ? (
         <Suspense fallback={<div className="min-h-screen bg-[#050311]" />}>
           <LittleGalaxyPage onNavigateHome={handleNavigateHome} />
         </Suspense>
-      ) : pathname === '/extension/fansub' ||
-        pathname.startsWith('/extension/fansub/') ||
-        pathname === '/fansub' ||
-        pathname.startsWith('/fansub/') ? (
-        <Suspense fallback={<div className="min-h-screen bg-white dark:bg-[#0B0B0E]" />}>
-          <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
-            <FansubPage
-              pathname={pathname}
-              settings={siteSettings}
-              isDark={isDark}
-              onToggleTheme={handleToggleTheme}
-              onNavigate={(path) => navigateTo(path)}
-            />
-          </RouteErrorBoundary>
-        </Suspense>
+      ) : isFansubRoute ? (
+        <div className="relative min-h-screen bg-[#080808] text-white flex flex-col">
+          <Suspense fallback={<div className="min-h-screen bg-[#080808]" />}>
+            <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
+              <FansubPage
+                pathname={pathname}
+                settings={siteSettings}
+                onNavigate={(path) => navigateTo(path)}
+              />
+            </RouteErrorBoundary>
+          </Suspense>
+        </div>
       ) : pathname === '/gallery' ||
         pathname === '/dice/gallery' ||
         pathname.startsWith('/gallery/') ? (

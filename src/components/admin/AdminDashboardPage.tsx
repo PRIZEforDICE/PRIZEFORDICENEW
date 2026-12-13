@@ -273,7 +273,7 @@ const SIDEBAR_GROUPS: SidebarGroup[] = [
       {
         id: 'fansub',
         label: 'FANSUB (คลังวิดีโอซับไทย/อังกฤษ)',
-        hint: 'เพิ่ม แก้ไข คลิปและไฟล์ซับไตเติล (.SRT/.VTT) THAI SUB / ENG SUB ในหน้า /extension/fansub',
+        hint: 'เพิ่ม แก้ไข คลิปและไฟล์ซับไตเติล (.SRT/.VTT) THAI SUB / ENG SUB ในหน้า /fansub',
         icon: Subtitles,
       },
       {

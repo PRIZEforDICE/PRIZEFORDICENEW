@@ -78,6 +78,7 @@ const MEGA_COLUMN_EN: Record<string, { heading: string; links: Record<string, st
       'mm-w-all': 'All Works',
       'mm-w-music': 'All Song',
       'mm-w-albums': 'Album',
+      'mm-w-fansub': 'FANSUB',
       'mm-w-dicetube': 'DICETUBE',
       'mm-w-documentary': 'DICE Documentary',
     },
@@ -87,7 +88,6 @@ const MEGA_COLUMN_EN: Record<string, { heading: string; links: Record<string, st
     links: {
       'mm-ext-chart': 'DICE CHART',
       'mm-ext-live': 'DICE LIVE COUNT',
-      'mm-ext-fansub': 'FANSUB',
     },
   },
 };

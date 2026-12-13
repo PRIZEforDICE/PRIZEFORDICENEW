@@ -547,17 +547,6 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
         canonicalPath: '/letter-to-sonray',
         breadcrumbLabel: 'Letter to SONRAY',
       };
-    case '/documentary':
-      return {
-        title: 'DOCUMENTARY OF DICE | เส้นทางเรื่องราวของวง DICE — PRIZE FOR DICE',
-        description:
-          'DOCUMENTARY OF DICE รวบรวมเรื่องราว จุดเริ่มต้น และการเดินทางของสมาชิกวง DICE ทั้ง 10 คนภายใต้ค่าย SONRAY MUSIC',
-        h1: 'DOCUMENTARY OF DICE',
-        lead: 'เรื่องราว เส้นทางความฝัน และการเดินทางของสมาชิกวง DICE ค่าย SONRAY MUSIC',
-        pageType: 'WebPage',
-        canonicalPath: '/documentary',
-        breadcrumbLabel: 'DOCUMENTARY OF DICE',
-      };
     case '/little-galaxy':
       return {
         title: 'A Little Galaxy for DICE | กาแล็กซีฝากข้อความถึงวง DICE — PRIZE FOR DICE',
@@ -585,9 +574,8 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
           ? 'หน้า FANSUB ปิดปรับปรุงชั่วคราว เปิดให้เฉพาะแอดมินเข้าชมได้เท่านั้น'
           : 'Enjoy PRIZE FOR DICE contents with subtitles (THAI SUB / ENG SUB).',
         pageType: 'CollectionPage',
-        canonicalPath: '/extension/fansub',
+        canonicalPath: '/fansub',
         breadcrumbLabel: 'FANSUB',
-        parentPath: '/extension',
         noIndex: FANSUB_MAINTENANCE_ENABLED,
       };
     default:
@@ -608,7 +596,7 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
           pageType: 'WebPage',
           canonicalPath: pathname,
           breadcrumbLabel: 'Watch Video',
-          parentPath: '/extension/fansub',
+          parentPath: '/fansub',
           noIndex: FANSUB_MAINTENANCE_ENABLED,
         };
       }

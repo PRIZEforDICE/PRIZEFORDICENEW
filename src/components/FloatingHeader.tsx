@@ -84,6 +84,7 @@ interface FloatingHeaderProps {
   systemNotices?: SystemNoticeItem[];
   notificationConfig?: NotificationCenterConfig;
   isDark: boolean;
+  themeLockedDark?: boolean;
   onToggleTheme: () => void;
   onOpenSearch: () => void;
   onNavigatePage: (href: string, targetId?: string) => void;
@@ -159,6 +160,7 @@ export function FloatingHeader({
   systemNotices = [],
   notificationConfig,
   isDark,
+  themeLockedDark = false,
   onToggleTheme,
   onOpenSearch,
   onNavigatePage,
@@ -712,19 +714,36 @@ export function FloatingHeader({
                     {/* Theme Toggle Item inside Profile Dropdown */}
                     <button
                       type="button"
-                      onClick={onToggleTheme}
-                      className="w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-full text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] hover:bg-[#EFEAFF]/80 dark:hover:bg-[#2A214B]/75 hover:text-[#4930A8] dark:hover:text-[#D5C9FF] transition-colors cursor-pointer"
+                      disabled={themeLockedDark}
+                      onClick={() => {
+                        if (!themeLockedDark) onToggleTheme();
+                      }}
+                      className={`w-full flex items-center justify-between gap-2.5 px-3 py-2 rounded-full text-xs font-semibold transition-colors ${
+                        themeLockedDark
+                          ? 'text-[#A19DB2] opacity-85 cursor-not-allowed'
+                          : 'text-[#22212A] dark:text-[#F4F3F8] hover:bg-[#EFEAFF]/80 dark:hover:bg-[#2A214B]/75 hover:text-[#4930A8] dark:hover:text-[#D5C9FF] cursor-pointer'
+                      }`}
                     >
                       <span className="inline-flex items-center gap-2.5">
-                        {isDark ? (
-                          <Sun className="w-4 h-4 text-amber-500" />
+                        {isDark || themeLockedDark ? (
+                          <Moon className="w-4 h-4 text-[#B9A7FF]" />
                         ) : (
-                          <Moon className="w-4 h-4 text-[#6D4AFF]" />
+                          <Sun className="w-4 h-4 text-amber-500" />
                         )}
                         <span>{isEn ? 'Theme' : 'ธีม'}</span>
                       </span>
                       <span className="px-2 py-0.5 rounded-full bg-[#EFEAFF] dark:bg-[#2A214B] text-[10px] font-bold text-[#4930A8] dark:text-[#D5C9FF]">
-                        {isDark ? (isEn ? 'Dark' : 'มืด') : (isEn ? 'Light' : 'สว่าง')}
+                        {themeLockedDark
+                          ? isEn
+                            ? 'Dark Only'
+                            : 'ธีมมืดเท่านั้น'
+                          : isDark
+                            ? isEn
+                              ? 'Dark'
+                              : 'มืด'
+                            : isEn
+                              ? 'Light'
+                              : 'สว่าง'}
                       </span>
                     </button>
 
@@ -1429,15 +1448,34 @@ export function FloatingHeader({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={onToggleTheme}
-                    className="min-h-[42px] px-3 rounded-2xl bg-[#F8F6FC] dark:bg-[#1D192B] border border-[#E6E3EF] dark:border-[#2E2845] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] flex items-center justify-center gap-2 cursor-pointer"
+                    disabled={themeLockedDark}
+                    onClick={() => {
+                      if (!themeLockedDark) onToggleTheme();
+                    }}
+                    className={`min-h-[42px] px-3 rounded-2xl bg-[#F8F6FC] dark:bg-[#1D192B] border border-[#E6E3EF] dark:border-[#2E2845] text-xs font-semibold text-[#22212A] dark:text-[#F4F3F8] flex items-center justify-center gap-2 ${
+                      themeLockedDark ? 'opacity-80 cursor-not-allowed' : 'cursor-pointer'
+                    }`}
                   >
-                    {isDark ? (
+                    {themeLockedDark ? (
+                      <Moon className="w-4 h-4 text-[#B9A7FF] shrink-0" />
+                    ) : isDark ? (
                       <Sun className="w-4 h-4 text-amber-500 shrink-0" />
                     ) : (
                       <Moon className="w-4 h-4 text-[#6D4AFF] shrink-0" />
                     )}
-                    <span>{isDark ? (isEn ? 'Light Mode' : 'ธีมสว่าง') : (isEn ? 'Dark Mode' : 'ธีมมืด')}</span>
+                    <span>
+                      {themeLockedDark
+                        ? isEn
+                          ? 'Dark Only'
+                          : 'ธีมมืดเท่านั้น'
+                        : isDark
+                          ? isEn
+                            ? 'Light Mode'
+                            : 'ธีมสว่าง'
+                          : isEn
+                            ? 'Dark Mode'
+                            : 'ธีมมืด'}
+                    </span>
                   </button>
 
                   <button

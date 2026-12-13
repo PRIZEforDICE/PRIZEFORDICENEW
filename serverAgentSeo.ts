@@ -59,7 +59,6 @@ const STATIC_KNOWN_PATHS = new Set<string>([
   '/mv-counter',
   '/extension/fansub',
   '/letter-to-sonray',
-  '/documentary',
   '/dicetube',
   '/little-galaxy',
   '/fansub',
@@ -93,8 +92,7 @@ const SITEMAP_PATHS: { path: string; changefreq: string; priority: string }[] = 
   { path: '/extension', changefreq: 'weekly', priority: '0.65' },
   { path: '/extension/dice-chart', changefreq: 'weekly', priority: '0.6' },
   { path: '/extension/dice-live-count', changefreq: 'daily', priority: '0.75' },
-  { path: '/extension/fansub', changefreq: 'weekly', priority: '0.85' },
-  { path: '/documentary', changefreq: 'monthly', priority: '0.65' },
+  { path: '/fansub', changefreq: 'weekly', priority: '0.85' },
   { path: '/letter-to-sonray', changefreq: 'monthly', priority: '0.55' },
   { path: '/roadmap', changefreq: 'monthly', priority: '0.55' },
   { path: '/fanbase', changefreq: 'weekly', priority: '0.55' },
@@ -908,7 +906,7 @@ export function buildSitemapXml(origin: string, cmsState?: Record<string, unknow
   const defaultLastmod = new Date(updatedMs).toISOString().slice(0, 10);
 
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = SITEMAP_PATHS
-    .filter((entry) => !(FANSUB_MAINTENANCE_ENABLED && entry.path === '/extension/fansub'))
+    .filter((entry) => !(FANSUB_MAINTENANCE_ENABLED && entry.path === '/fansub'))
     .map(
       (entry) => ({
         loc: `${origin}${entry.path}`,
@@ -1246,8 +1244,8 @@ export function renderCompactSsrBody(
     pathname.startsWith('/fansub/')
   ) {
     mainSectionHtml = FANSUB_MAINTENANCE_ENABLED
-      ? `<section><h2>FANSUB — ปิดปรับปรุงชั่วคราว</h2><p>หน้า FANSUB อยู่ระหว่างปิดปรับปรุงชั่วคราว (เปิดให้เฉพาะผู้ดูแลระบบเข้าชมได้เท่านั้น)</p><p><a href="/extension">PRIZE FOR DICE Extensions</a> · <a href="/">Home</a></p></section>`
-      : `<section><h2>FANSUB BY PRIZE FOR DICE</h2><p>Enjoy PRIZE FOR DICE contents with Thai and English subtitles (THAI SUB / ENG SUB).</p><p><a href="/extension/fansub">Browse FANSUB Video Library</a> · <a href="/extension">PRIZE FOR DICE Extensions</a></p></section>`;
+      ? `<section><h2>FANSUB — ปิดปรับปรุงชั่วคราว</h2><p>หน้า FANSUB อยู่ระหว่างปิดปรับปรุงชั่วคราว (เปิดให้เฉพาะผู้ดูแลระบบเข้าชมได้เท่านั้น)</p><p><a href="/">PRIZE FOR DICE Home</a></p></section>`
+      : `<section><h2>FANSUB BY PRIZE FOR DICE</h2><p>Enjoy PRIZE FOR DICE contents with Thai and English subtitles (THAI SUB / ENG SUB).</p><p><a href="/fansub">Browse FANSUB Video Library</a> · <a href="/">PRIZE FOR DICE Home</a></p></section>`;
   } else {
     const newsList = snap.news
       .slice(0, 5)

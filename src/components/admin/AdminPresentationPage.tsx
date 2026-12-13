@@ -428,8 +428,8 @@ export const PRESENTATION_SLIDES: PresentationSlideItem[] = [
     order: 20,
     category: 'คลังภาพ กาแล็กซี และแฟนคลับ',
     title: 'สารคดีวง DICE (DOCUMENTARY OF DICE)',
-    subtitle: 'หอจดหมายเหตุ Interactive บันทึกเรื่องราวและการเดินทางของ DICE',
-    routePath: '/documentary',
+    subtitle: 'ลิงก์เชื่อมต่อเว็บไซต์สารคดีในเมนูหลักของ PRIZE FOR DICE',
+    routePath: 'https://documentary.prizefordice.com',
     summary:
       'หน้าสารคดีเชิงโต้ตอบที่เล่าเรื่องราวความฝันและเส้นทางของสมาชิกวง DICE ผ่านงานภาพและบรรยากาศแบบหอสมุดโบราณ',
     highlights: [

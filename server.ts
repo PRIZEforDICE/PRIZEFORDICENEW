@@ -1323,17 +1323,18 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
           lnk &&
           lnk.id !== 'mm-all-social-update' &&
           lnk.href !== '/social-update' &&
-          lnk.id !== 'mm-w-fansub'
+          lnk.id !== 'mm-ext-fansub' &&
+          lnk.href !== '/extension/fansub'
       );
-      if (col.id === 'col-extension') {
-        const hasFansubExt = filteredLinks.some(
-          (lnk) => lnk.id === 'mm-ext-fansub' || lnk.href === '/extension/fansub'
+      if (col.id === 'col-works') {
+        const hasFansubLink = filteredLinks.some(
+          (lnk) => lnk.id === 'mm-w-fansub' || lnk.href === '/fansub'
         );
-        if (!hasFansubExt) {
+        if (!hasFansubLink) {
           filteredLinks.push({
-            id: 'mm-ext-fansub',
+            id: 'mm-w-fansub',
             label: 'FANSUB',
-            href: '/extension/fansub',
+            href: '/fansub',
             isVisible: true,
           });
         }
