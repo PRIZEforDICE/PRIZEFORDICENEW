@@ -10,16 +10,25 @@ export async function prefetchFansubVideos(): Promise<FansubVideo[]> {
 
 export async function fetchPublicFansubVideos(options?: {
   force?: boolean;
+  accessToken?: string | null;
 }): Promise<FansubVideo[]> {
-  if (!options?.force && publicFansubCache) {
+  const token = options?.accessToken?.trim() || '';
+  if (!options?.force && !token && publicFansubCache) {
     return publicFansubCache;
   }
-  if (!options?.force && inFlightPublicFetch) {
+  if (!options?.force && !token && inFlightPublicFetch) {
     return inFlightPublicFetch;
   }
-  inFlightPublicFetch = (async () => {
+  const runFetch = async () => {
     try {
-      const res = await fetch('/api/fansub/videos', { cache: 'no-store' });
+      const res = await fetch('/api/fansub/videos', {
+        cache: 'no-store',
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      if (res.status === 401 || res.status === 403) {
+        publicFansubCache = null;
+        return [];
+      }
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { ok?: boolean; videos?: FansubVideo[] };
       const videos = Array.isArray(json.videos) ? json.videos : DEFAULT_FANSUB_VIDEOS;
@@ -28,9 +37,15 @@ export async function fetchPublicFansubVideos(options?: {
     } catch {
       return publicFansubCache ?? DEFAULT_FANSUB_VIDEOS;
     } finally {
-      inFlightPublicFetch = null;
+      if (!token) {
+        inFlightPublicFetch = null;
+      }
     }
-  })();
+  };
+  if (token) {
+    return runFetch();
+  }
+  inFlightPublicFetch = runFetch();
   return inFlightPublicFetch;
 }
 

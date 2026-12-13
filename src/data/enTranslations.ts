@@ -21,6 +21,7 @@ import {
   WorkItem,
 } from '../types/cms';
 import { navMenuItems as defaultNavMenuItems } from './navigation';
+import { FANSUB_MAINTENANCE_ENABLED } from './fansubDefaults';
 import { siteSettings as defaultSiteSettings } from './siteSettings';
 
 const DEFAULT_NAV_LABELS_TH = new Map(defaultNavMenuItems.map((m) => [m.id, m.label]));
@@ -933,8 +934,14 @@ export function localizeExtensionCards<
   if (lang === 'th') return cards;
   return cards.map((c) => ({
     ...c,
-    description: EXT_CARDS_EN[c.slug] ?? c.description,
-    badge: 'Live',
+    description:
+      c.slug === 'fansub' && FANSUB_MAINTENANCE_ENABLED
+        ? 'FANSUB is currently under maintenance and temporarily restricted to administrators.'
+        : EXT_CARDS_EN[c.slug] ?? c.description,
+    badge:
+      c.slug === 'fansub' && FANSUB_MAINTENANCE_ENABLED
+        ? 'Maintenance (Admin Only)'
+        : 'Live',
   }));
 }
 

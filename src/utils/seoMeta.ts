@@ -1,3 +1,5 @@
+import { FANSUB_MAINTENANCE_ENABLED } from '../data/fansubDefaults';
+
 export interface RouteSeoMeta {
   title: string;
   description: string;
@@ -570,28 +572,44 @@ export function getRouteSeoMeta(rawPath: string, isNotFound = false): RouteSeoMe
     case '/extension/fansub':
     case '/fansub':
       return {
-        title: 'FANSUB — SUBTITLES BY PRIZE FOR DICE',
-        description:
-          'Enjoy PRIZE FOR DICE contents with Thai and English subtitles (THAI SUB / ENG SUB). Curated DICE fan-subtitled video library.',
-        h1: 'FANSUB — PRIZE FOR DICE',
-        lead: 'Enjoy PRIZE FOR DICE contents with subtitles (THAI SUB / ENG SUB).',
+        title: FANSUB_MAINTENANCE_ENABLED
+          ? 'FANSUB (ปิดปรับปรุงชั่วคราว) — PRIZE FOR DICE'
+          : 'FANSUB — SUBTITLES BY PRIZE FOR DICE',
+        description: FANSUB_MAINTENANCE_ENABLED
+          ? 'หน้า FANSUB อยู่ระหว่างปิดปรับปรุงชั่วคราว (เปิดให้เฉพาะผู้ดูแลระบบเข้าชมเท่านั้น)'
+          : 'Enjoy PRIZE FOR DICE contents with Thai and English subtitles (THAI SUB / ENG SUB). Curated DICE fan-subtitled video library.',
+        h1: FANSUB_MAINTENANCE_ENABLED
+          ? 'FANSUB ปิดปรับปรุงชั่วคราว — PRIZE FOR DICE'
+          : 'FANSUB — PRIZE FOR DICE',
+        lead: FANSUB_MAINTENANCE_ENABLED
+          ? 'หน้า FANSUB ปิดปรับปรุงชั่วคราว เปิดให้เฉพาะแอดมินเข้าชมได้เท่านั้น'
+          : 'Enjoy PRIZE FOR DICE contents with subtitles (THAI SUB / ENG SUB).',
         pageType: 'CollectionPage',
         canonicalPath: '/extension/fansub',
         breadcrumbLabel: 'FANSUB',
         parentPath: '/extension',
+        noIndex: FANSUB_MAINTENANCE_ENABLED,
       };
     default:
       if (pathname.startsWith('/extension/fansub/') || pathname.startsWith('/fansub/')) {
         return {
-          title: 'FANSUB Video Player — PRIZE FOR DICE',
-          description:
-            'Watch DICE fan-subtitled video with Thai and English subtitles on PRIZE FOR DICE.',
-          h1: 'FANSUB Video Player — PRIZE FOR DICE',
-          lead: 'Enjoy PRIZE FOR DICE contents with Thai and English subtitles.',
+          title: FANSUB_MAINTENANCE_ENABLED
+            ? 'FANSUB (ปิดปรับปรุงชั่วคราว) — PRIZE FOR DICE'
+            : 'FANSUB Video Player — PRIZE FOR DICE',
+          description: FANSUB_MAINTENANCE_ENABLED
+            ? 'หน้า FANSUB อยู่ระหว่างปิดปรับปรุงชั่วคราว (เปิดให้เฉพาะผู้ดูแลระบบเข้าชมเท่านั้น)'
+            : 'Watch DICE fan-subtitled video with Thai and English subtitles on PRIZE FOR DICE.',
+          h1: FANSUB_MAINTENANCE_ENABLED
+            ? 'FANSUB ปิดปรับปรุงชั่วคราว — PRIZE FOR DICE'
+            : 'FANSUB Video Player — PRIZE FOR DICE',
+          lead: FANSUB_MAINTENANCE_ENABLED
+            ? 'หน้า FANSUB ปิดปรับปรุงชั่วคราว เปิดให้เฉพาะแอดมินเข้าชมได้เท่านั้น'
+            : 'Enjoy PRIZE FOR DICE contents with Thai and English subtitles.',
           pageType: 'WebPage',
           canonicalPath: pathname,
           breadcrumbLabel: 'Watch Video',
           parentPath: '/extension/fansub',
+          noIndex: FANSUB_MAINTENANCE_ENABLED,
         };
       }
       if (pathname.startsWith('/extension/dice-chart/')) {

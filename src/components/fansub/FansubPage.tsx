@@ -5,19 +5,25 @@ import {
   ChevronRight,
   Download,
   ExternalLink,
+  Eye,
+  EyeOff,
+  Lock,
   Moon,
   Play,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Subtitles,
   Sun,
+  Wrench,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useAdminAuth } from '../../context/AdminAuthContext';
 import {
   DEFAULT_FANSUB_VIDEOS,
   FANSUB_CATEGORIES,
+  FANSUB_MAINTENANCE_ENABLED,
   FANSUB_SUB_LABEL,
   formatFansubDate,
   getYouTubeEmbedUrl,
@@ -28,7 +34,7 @@ import { fetchPublicFansubVideos } from '../../services/fansubApi';
 import type { SiteSettings } from '../../types/cms';
 import type { FansubCategory, FansubSubLang, FansubVideo } from '../../types/fansub';
 import { resolveAppAssetUrl, resolveOptimizedImageUrl } from '../../utils/assetUrl';
-import { findActiveSubtitleCues, parseSubtitles } from '../../utils/subtitleParser';
+import { findActiveSubtitleCues, parseSubtitles, toWebVtt } from '../../utils/subtitleParser';
 
 interface FansubPageProps {
   pathname: string;
@@ -230,27 +236,75 @@ export function FansubPage({
   onToggleTheme,
   onNavigate,
 }: FansubPageProps) {
-  const { status: adminStatus, adminUser } = useAdminAuth();
+  const {
+    status: adminStatus,
+    adminUser,
+    accessToken,
+    errorMessage: adminAuthError,
+    serverConfigured,
+    signIn,
+    refreshSession,
+  } = useAdminAuth();
   const isAdminAuthenticated =
     adminStatus === 'authenticated' &&
     adminUser !== null &&
     (adminUser.role === 'Admin' || adminUser.role === 'Super Admin');
+  const isRestrictedByMaintenance = FANSUB_MAINTENANCE_ENABLED && !isAdminAuthenticated;
 
-  const [videos, setVideos] = useState<FansubVideo[]>(DEFAULT_FANSUB_VIDEOS);
+  const [videos, setVideos] = useState<FansubVideo[]>(() =>
+    FANSUB_MAINTENANCE_ENABLED ? [] : DEFAULT_FANSUB_VIDEOS
+  );
   const [isLoading, setIsLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryFilter>('ALL');
   const [selectedSubtitle, setSelectedSubtitle] = useState<SubtitleFilter>('ALL');
   const [showAboutPanel, setShowAboutPanel] = useState(false);
 
+  const [isAdminModalOpen, setIsAdminModalOpen] = useState(false);
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [showLoginPassword, setShowLoginPassword] = useState(false);
+  const [loginSubmitting, setLoginSubmitting] = useState(false);
+  const [loginError, setLoginError] = useState<string | null>(null);
+
   const aboutSectionRef = useRef<HTMLElement | null>(null);
   const librarySectionRef = useRef<HTMLElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    if (isAdminModalOpen && serverConfigured === null) {
+      void refreshSession();
+    }
+  }, [isAdminModalOpen, serverConfigured, refreshSession]);
+
+  useEffect(() => {
+    if (isAdminModalOpen && isAdminAuthenticated) {
+      setIsAdminModalOpen(false);
+      setLoginPassword('');
+      setLoginError(null);
+    }
+  }, [isAdminModalOpen, isAdminAuthenticated]);
+
+  useEffect(() => {
+    if (!isAdminModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsAdminModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isAdminModalOpen]);
+
+  useEffect(() => {
+    if (FANSUB_MAINTENANCE_ENABLED && !isAdminAuthenticated) {
+      setVideos([]);
+      setIsLoading(adminStatus === 'loading');
+      return;
+    }
     let active = true;
     setIsLoading(true);
-    void fetchPublicFansubVideos({ force: true })
+    void fetchPublicFansubVideos({ force: true, accessToken })
       .then((list) => {
         if (!active) return;
         setVideos(list);
@@ -261,7 +315,7 @@ export function FansubPage({
     return () => {
       active = false;
     };
-  }, []);
+  }, [isAdminAuthenticated, accessToken, adminStatus]);
 
   const activeSlug = useMemo(() => extractFansubSlugFromPath(pathname), [pathname]);
 
@@ -444,6 +498,55 @@ export function FansubPage({
     setSelectedSubtitle('ALL');
   }, []);
 
+  const handleAdminLoginSubmit = useCallback(
+    async (e: FormEvent) => {
+      e.preventDefault();
+      setLoginError(null);
+      if (!loginEmail.trim()) {
+        setLoginError('กรุณากรอกอีเมลผู้ดูแลระบบ');
+        return;
+      }
+      if (!loginPassword) {
+        setLoginError('กรุณากรอกรหัสผ่าน');
+        return;
+      }
+      setLoginSubmitting(true);
+      try {
+        const res = await signIn(loginEmail, loginPassword);
+        if (!res.ok && res.error) {
+          setLoginError(res.error);
+        }
+      } catch (err) {
+        setLoginError(
+          err instanceof Error && err.message
+            ? err.message
+            : 'เกิดข้อผิดพลาดระหว่างเข้าสู่ระบบ กรุณาลองใหม่อีกครั้ง'
+        );
+      } finally {
+        setLoginSubmitting(false);
+      }
+    },
+    [loginEmail, loginPassword, signIn]
+  );
+
+  const handleDownloadVtt = useCallback(() => {
+    if (!activeVideo || playerTrack === 'OFF') return;
+    const raw =
+      playerTrack === 'TH' ? activeVideo.subtitleTracks?.th : activeVideo.subtitleTracks?.en;
+    if (!raw) return;
+    const vttContent = toWebVtt(raw);
+    if (!vttContent) return;
+    const blob = new Blob([vttContent], { type: 'text/vtt;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${activeVideo.slug || activeVideo.id}-${playerTrack.toLowerCase()}.vtt`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [activeVideo, playerTrack]);
+
   const socialLinks = useMemo(() => {
     const base =
       Array.isArray(settings.socialLinks) && settings.socialLinks.length > 0
@@ -577,7 +680,100 @@ export function FansubPage({
 
       {/* Main Content */}
       <main className="flex-1 w-full max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
-        {activeSlug ? (
+        {FANSUB_MAINTENANCE_ENABLED && isAdminAuthenticated && (
+          <div className="mt-5 rounded-xl border border-[#DFD6FF] dark:border-[#362C5B] bg-[#F8F5FF] dark:bg-[#161224] px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start sm:items-center gap-2.5 text-xs">
+              <ShieldCheck className="w-4 h-4 text-[#6D4AFF] dark:text-[#A992FF] shrink-0 mt-0.5 sm:mt-0" />
+              <p className="text-[#3C2E7A] dark:text-[#DDD5FF] leading-relaxed">
+                <span className="font-bold">โหมดปิดปรับปรุง (Admin Only):</span>{' '}
+                หน้า FANSUB กำลังปิดปรับปรุงสำหรับผู้เข้าชมทั่วไป เฉพาะแอดมินเท่านั้นที่สามารถเข้าดูหน้านี้ได้
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('/admin?section=fansub')}
+              className="inline-flex items-center justify-center gap-1.5 h-8 px-3.5 rounded-lg bg-[#6D4AFF] text-white text-xs font-semibold hover:bg-[#5B38EE] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>จัดการ FANSUB</span>
+            </button>
+          </div>
+        )}
+
+        {FANSUB_MAINTENANCE_ENABLED && adminStatus === 'loading' ? (
+          <section
+            aria-label="Verifying admin access"
+            className="py-24 flex flex-col items-center justify-center text-center gap-4"
+          >
+            <div className="w-9 h-9 rounded-full border-2 border-[#E6E6EB] dark:border-[#24242C] border-t-[#6D4AFF] animate-spin" />
+            <p className="text-xs font-medium text-[#646470] dark:text-[#9A9AA6]">
+              กำลังตรวจสอบสิทธิ์การเข้าถึง...
+            </p>
+          </section>
+        ) : isRestrictedByMaintenance ? (
+          <section
+            aria-label="FANSUB Under Maintenance"
+            className="py-12 sm:py-20"
+          >
+            <div className="max-w-3xl mx-auto rounded-2xl border border-[#E6E6EB] dark:border-[#24242C] bg-[#FAFAFC] dark:bg-[#111116] p-7 sm:p-12 space-y-7">
+              <div className="flex items-center justify-between gap-4 border-b border-[#E6E6EB] dark:border-[#202028] pb-5">
+                <div className="inline-flex items-center gap-2 text-xs font-semibold tracking-[0.12em] uppercase text-[#6D4AFF] dark:text-[#A992FF]">
+                  <Wrench className="w-4 h-4" />
+                  <span>FANSUB · UNDER MAINTENANCE</span>
+                </div>
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#52525E] dark:text-[#A4A4B0]">
+                  <Lock className="w-3.5 h-3.5 text-[#6D4AFF] dark:text-[#A992FF]" />
+                  <span>Admin Only</span>
+                </span>
+              </div>
+
+              <div className="space-y-3">
+                <h1
+                  className={`${DISPLAY_FONT_CLASS} text-2xl sm:text-4xl font-extrabold tracking-tight text-[#101014] dark:text-[#F5F5F8] leading-tight`}
+                >
+                  หน้า FANSUB ปิดปรับปรุงชั่วคราว
+                </h1>
+                <p className="text-sm sm:text-base font-medium text-[#4A4A54] dark:text-[#C4C4D0]">
+                  Temporarily closed for maintenance — Administrators only.
+                </p>
+                <p className="text-sm leading-relaxed text-[#646470] dark:text-[#9A9AA6] max-w-[60ch]">
+                  ขณะนี้ระบบคลังวิดีโอ FANSUB อยู่ระหว่างปิดปรับปรุงและจัดเตรียมคำบรรยายเพิ่มเติม จึงเปิดให้เฉพาะผู้ดูแลระบบ (Admin) เข้าชมและตรวจสอบได้เท่านั้น ขออภัยในความไม่สะดวกด้วยครับ
+                </p>
+              </div>
+
+              <div className="pt-2 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/extension')}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-xl bg-[#101014] dark:bg-white text-white dark:text-[#101014] hover:bg-[#6D4AFF] dark:hover:bg-[#6D4AFF] dark:hover:text-white text-xs sm:text-sm font-semibold transition-colors cursor-pointer"
+                >
+                  <ArrowLeft className="w-4 h-4" />
+                  <span>กลับหน้า Extension</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => onNavigate('/')}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-xl border border-[#DCDCE4] dark:border-[#2A2A34] bg-white dark:bg-[#16161D] hover:border-[#6D4AFF] text-xs sm:text-sm font-semibold text-[#101014] dark:text-[#F5F5F8] transition-colors cursor-pointer"
+                >
+                  <span>กลับหน้าหลัก</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLoginError(null);
+                    setIsAdminModalOpen(true);
+                  }}
+                  className="inline-flex items-center gap-2 min-h-[44px] px-5 rounded-xl border border-[#DFD6FF] dark:border-[#362C5B] bg-[#F8F5FF] dark:bg-[#191529] hover:border-[#6D4AFF] text-xs sm:text-sm font-semibold text-[#5A3AE8] dark:text-[#C8BAFF] transition-colors cursor-pointer sm:ml-auto"
+                >
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>เข้าสู่ระบบแอดมิน</span>
+                </button>
+              </div>
+            </div>
+          </section>
+        ) : activeSlug ? (
           /* =================================================================
            * THEATER VIDEO PLAYER VIEW (/extension/fansub/:idOrSlug)
            * ================================================================= */
@@ -748,14 +944,14 @@ export function FansubPage({
                             ))}
                           </div>
 
-                          <a
-                            href={`/api/fansub/videos/${encodeURIComponent(activeVideo.slug || activeVideo.id)}/subtitles/${playerTrack.toLowerCase()}.vtt`}
-                            download={`${activeVideo.slug}-${playerTrack.toLowerCase()}.vtt`}
-                            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-[#E2E2E8] dark:border-[#2C2C36] bg-white dark:bg-[#1B1B22] text-[#101014] dark:text-[#F5F5F8] hover:border-[#6D4AFF] font-semibold whitespace-nowrap shrink-0"
+                          <button
+                            type="button"
+                            onClick={handleDownloadVtt}
+                            className="inline-flex items-center gap-1.5 px-3 h-8 rounded-lg border border-[#E2E2E8] dark:border-[#2C2C36] bg-white dark:bg-[#1B1B22] text-[#101014] dark:text-[#F5F5F8] hover:border-[#6D4AFF] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                           >
                             <Download className="w-3.5 h-3.5" />
                             <span>Download .VTT</span>
-                          </a>
+                          </button>
                         </>
                       ) : (
                         <span className="text-xs">
@@ -1402,6 +1598,114 @@ export function FansubPage({
           </div>
         </div>
       </footer>
+
+      {/* Admin Login Modal for accessing FANSUB during Maintenance */}
+      {isAdminModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="fansub-admin-login-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-xs p-4"
+          onClick={() => setIsAdminModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl border border-[#E6E6EB] dark:border-[#262632] bg-white dark:bg-[#121218] p-6 sm:p-7 space-y-5 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-4">
+              <div className="space-y-1">
+                <p className="text-[11px] font-semibold tracking-[0.12em] uppercase text-[#6D4AFF] dark:text-[#A992FF]">
+                  Administrator Access
+                </p>
+                <h2
+                  id="fansub-admin-login-title"
+                  className={`${DISPLAY_FONT_CLASS} text-lg font-bold text-[#101014] dark:text-[#F5F5F8]`}
+                >
+                  เข้าสู่ระบบแอดมินเพื่อเข้าชม FANSUB
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAdminModalOpen(false)}
+                aria-label="Close modal"
+                className="w-8 h-8 rounded-lg border border-[#E6E6EB] dark:border-[#24242C] inline-flex items-center justify-center text-[#646470] hover:text-[#101014] dark:hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {(loginError || (adminStatus === 'unauthenticated' && adminAuthError)) && (
+              <div className="rounded-xl border border-rose-200 dark:border-rose-900/50 bg-rose-50 dark:bg-rose-950/30 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+                {loginError || adminAuthError}
+              </div>
+            )}
+
+            <form onSubmit={handleAdminLoginSubmit} className="space-y-4">
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#4A4A54] dark:text-[#C4C4D0]">
+                  อีเมลผู้ดูแลระบบ
+                </label>
+                <input
+                  type="email"
+                  value={loginEmail}
+                  onChange={(e) => setLoginEmail(e.target.value)}
+                  placeholder="admin@prizefordice.com"
+                  autoComplete="email"
+                  className="w-full h-11 px-3.5 rounded-xl bg-[#F6F6F9] dark:bg-[#191922] border border-[#E6E6EB] dark:border-[#2A2A36] text-sm text-[#101014] dark:text-[#F5F5F8] focus:outline-none focus:border-[#6D4AFF]"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#4A4A54] dark:text-[#C4C4D0]">
+                  รหัสผ่าน
+                </label>
+                <div className="relative">
+                  <input
+                    type={showLoginPassword ? 'text' : 'password'}
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                    placeholder="••••••••"
+                    autoComplete="current-password"
+                    className="w-full h-11 pl-3.5 pr-10 rounded-xl bg-[#F6F6F9] dark:bg-[#191922] border border-[#E6E6EB] dark:border-[#2A2A36] text-sm text-[#101014] dark:text-[#F5F5F8] focus:outline-none focus:border-[#6D4AFF]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowLoginPassword((prev) => !prev)}
+                    aria-label={showLoginPassword ? 'Hide password' : 'Show password'}
+                    className="w-8 h-8 rounded-md inline-flex items-center justify-center text-[#727280] hover:text-[#101014] dark:hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2 cursor-pointer"
+                  >
+                    {showLoginPassword ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsAdminModalOpen(false);
+                    onNavigate('/admin/login');
+                  }}
+                  className="text-xs font-semibold text-[#6D4AFF] dark:text-[#A992FF] hover:underline cursor-pointer"
+                >
+                  ไปหน้าเข้าสู่ระบบเต็มรูปแบบ
+                </button>
+                <button
+                  type="submit"
+                  disabled={loginSubmitting}
+                  className="h-10 px-5 rounded-xl bg-[#6D4AFF] text-white text-xs font-semibold hover:bg-[#5B38EE] disabled:opacity-60 transition-colors cursor-pointer"
+                >
+                  {loginSubmitting ? 'กำลังตรวจสอบ...' : 'เข้าสู่ระบบ'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

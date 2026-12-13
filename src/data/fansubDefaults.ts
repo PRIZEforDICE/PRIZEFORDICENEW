@@ -1,5 +1,7 @@
 import type { FansubCategory, FansubSubLang, FansubVideo } from '../types/fansub';
 
+export const FANSUB_MAINTENANCE_ENABLED = true;
+
 export const FANSUB_CATEGORIES: FansubCategory[] = [
   'LIVE',
   'VARIETY',

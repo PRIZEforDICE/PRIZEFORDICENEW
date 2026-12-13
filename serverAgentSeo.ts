@@ -1,6 +1,7 @@
 import type { Request } from 'express';
 import { artistMembers, OFFICIAL_DICE_SOCIAL_LINKS } from './src/data/artists.ts';
 import { defaultFaqs } from './src/data/faqs.ts';
+import { FANSUB_MAINTENANCE_ENABLED } from './src/data/fansubDefaults.ts';
 import { newsItems as defaultNewsItems } from './src/data/news.ts';
 import { scheduleEvents as defaultSchedules } from './src/data/schedules.ts';
 import { siteSettings as defaultSiteSettings } from './src/data/siteSettings.ts';
@@ -906,14 +907,16 @@ export function buildSitemapXml(origin: string, cmsState?: Record<string, unknow
   const updatedMs = typeof cmsState?._updatedAt === 'number' && cmsState._updatedAt > 0 ? cmsState._updatedAt : Date.now();
   const defaultLastmod = new Date(updatedMs).toISOString().slice(0, 10);
 
-  const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = SITEMAP_PATHS.map(
-    (entry) => ({
-      loc: `${origin}${entry.path}`,
-      lastmod: defaultLastmod,
-      changefreq: entry.changefreq,
-      priority: entry.priority,
-    })
-  );
+  const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = SITEMAP_PATHS
+    .filter((entry) => !(FANSUB_MAINTENANCE_ENABLED && entry.path === '/extension/fansub'))
+    .map(
+      (entry) => ({
+        loc: `${origin}${entry.path}`,
+        lastmod: defaultLastmod,
+        changefreq: entry.changefreq,
+        priority: entry.priority,
+      })
+    );
 
   for (const item of snap.news) {
     const slugOrId = (item.slug || item.id).trim();
@@ -1242,7 +1245,9 @@ export function renderCompactSsrBody(
     pathname === '/fansub' ||
     pathname.startsWith('/fansub/')
   ) {
-    mainSectionHtml = `<section><h2>FANSUB BY PRIZE FOR DICE</h2><p>Enjoy PRIZE FOR DICE contents with Thai and English subtitles (THAI SUB / ENG SUB).</p><p><a href="/extension/fansub">Browse FANSUB Video Library</a> · <a href="/extension">PRIZE FOR DICE Extensions</a></p></section>`;
+    mainSectionHtml = FANSUB_MAINTENANCE_ENABLED
+      ? `<section><h2>FANSUB — ปิดปรับปรุงชั่วคราว</h2><p>หน้า FANSUB อยู่ระหว่างปิดปรับปรุงชั่วคราว (เปิดให้เฉพาะผู้ดูแลระบบเข้าชมได้เท่านั้น)</p><p><a href="/extension">PRIZE FOR DICE Extensions</a> · <a href="/">Home</a></p></section>`
+      : `<section><h2>FANSUB BY PRIZE FOR DICE</h2><p>Enjoy PRIZE FOR DICE contents with Thai and English subtitles (THAI SUB / ENG SUB).</p><p><a href="/extension/fansub">Browse FANSUB Video Library</a> · <a href="/extension">PRIZE FOR DICE Extensions</a></p></section>`;
   } else {
     const newsList = snap.news
       .slice(0, 5)

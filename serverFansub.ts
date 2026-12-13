@@ -4,6 +4,7 @@ import {
   DEFAULT_FANSUB_VIDEOS,
   extractYouTubeVideoId,
   FANSUB_CATEGORIES,
+  FANSUB_MAINTENANCE_ENABLED,
   getYouTubeThumbnailUrl,
 } from './src/data/fansubDefaults.ts';
 import type {
@@ -213,8 +214,16 @@ export function registerFansubRoutes({
     await writeJsonAtomic(fansubFile, clean, { backgroundCloudSync: true });
   }
 
-  // Public list of published FANSUB videos
-  app.get('/api/fansub/videos', async (req: Request, res: Response) => {
+  const requireFansubAccess: RequestHandler = (req, res, next) => {
+    if (FANSUB_MAINTENANCE_ENABLED) {
+      requireAdminRole(req, res, next);
+      return;
+    }
+    next();
+  };
+
+  // Public list of published FANSUB videos (admin-only while under maintenance)
+  app.get('/api/fansub/videos', requireFansubAccess, async (req: Request, res: Response) => {
     try {
       const ip = (req.ip || req.socket.remoteAddress || 'anon').slice(0, 64);
       if (!checkRateLimit(`fansub-read:${ip}`, 120, 60_000)) {
@@ -223,15 +232,18 @@ export function registerFansubRoutes({
       }
       const store = await readStore();
       const published = store.videos.filter((v) => v.isPublished);
-      res.setHeader('Cache-Control', 'public, max-age=15');
+      res.setHeader(
+        'Cache-Control',
+        FANSUB_MAINTENANCE_ENABLED ? 'no-store' : 'public, max-age=15'
+      );
       res.json({ ok: true, videos: published });
     } catch {
       res.status(500).json({ error: 'FANSUB_READ_ERROR', message: 'Unable to load FANSUB videos.' });
     }
   });
 
-  // Public single published video lookup by id or slug
-  app.get('/api/fansub/videos/:idOrSlug', async (req: Request, res: Response) => {
+  // Public single published video lookup by id or slug (admin-only while under maintenance)
+  app.get('/api/fansub/videos/:idOrSlug', requireFansubAccess, async (req: Request, res: Response) => {
     try {
       const key = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
       if (!key) {
@@ -246,15 +258,18 @@ export function registerFansubRoutes({
         res.status(404).json({ error: 'NOT_FOUND', message: 'Video not found.' });
         return;
       }
-      res.setHeader('Cache-Control', 'public, max-age=15');
+      res.setHeader(
+        'Cache-Control',
+        FANSUB_MAINTENANCE_ENABLED ? 'no-store' : 'public, max-age=15'
+      );
       res.json({ ok: true, video });
     } catch {
       res.status(500).json({ error: 'FANSUB_READ_ERROR', message: 'Unable to load video details.' });
     }
   });
 
-  // Public WebVTT subtitle file endpoint for uploaded TH/EN tracks
-  app.get('/api/fansub/videos/:idOrSlug/subtitles/:langFile', async (req: Request, res: Response) => {
+  // Public WebVTT subtitle file endpoint for uploaded TH/EN tracks (admin-only while under maintenance)
+  app.get('/api/fansub/videos/:idOrSlug/subtitles/:langFile', requireFansubAccess, async (req: Request, res: Response) => {
     try {
       const key = decodeURIComponent(String(req.params.idOrSlug || '')).trim();
       const rawLang = String(req.params.langFile || '')

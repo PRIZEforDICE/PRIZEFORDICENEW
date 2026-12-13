@@ -1,8 +1,10 @@
 import { motion } from 'motion/react';
-import { Activity, ArrowUpRight, BarChart3, Dices, ExternalLink, Subtitles, Wrench } from 'lucide-react';
+import { Activity, ArrowUpRight, BarChart3, Dices, ExternalLink, Lock, Subtitles, Wrench } from 'lucide-react';
+import { useAdminAuth } from '../../context/AdminAuthContext';
 import { useLanguage } from '../../context/LanguageContext';
 import { localizeExtensionCards } from '../../data/enTranslations';
 import { extensionMenuCards } from '../../data/extensions';
+import { FANSUB_MAINTENANCE_ENABLED } from '../../data/fansubDefaults';
 import { ExtensionSlug } from '../../types/cms';
 import { DiceMark, DicePrismStrip } from '../DiceMark';
 import { PageCustomBlocks, usePageContent } from '../PageCustomBlocks';
@@ -43,6 +45,11 @@ const EXT_PALETTES = [
 
 export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
   const { lang, isEn } = useLanguage();
+  const { status: adminStatus, adminUser } = useAdminAuth();
+  const isAdminAuthenticated =
+    adminStatus === 'authenticated' &&
+    adminUser !== null &&
+    (adminUser.role === 'Admin' || adminUser.role === 'Super Admin');
   const cards = localizeExtensionCards(extensionMenuCards, lang);
   const pageContent = usePageContent('extension', {
     eyebrow: 'PRIZE FOR DICE · EXTENSION TOOLS',
@@ -82,6 +89,7 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
           {cards.map((card, idx) => {
             const Icon = EXT_ICONS[card.slug];
             const palette = EXT_PALETTES[idx % EXT_PALETTES.length];
+            const isFansubMaintenance = card.slug === 'fansub' && FANSUB_MAINTENANCE_ENABLED;
             const isExternal = card.href.startsWith('http://') || card.href.startsWith('https://');
             const cardBody = (
               <>
@@ -96,8 +104,15 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
                     <Icon className="w-6 h-6" />
                   </div>
                   <div className="inline-flex items-center gap-2">
-                    <span className={`text-[11px] font-semibold px-3 py-1 rounded-full ${palette.badge}`}>
-                      {card.badge}
+                    <span
+                      className={`inline-flex items-center gap-1 text-[11px] font-semibold px-3 py-1 rounded-full ${
+                        isFansubMaintenance
+                          ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300'
+                          : palette.badge
+                      }`}
+                    >
+                      {isFansubMaintenance && <Lock className="w-3 h-3" />}
+                      <span>{card.badge}</span>
                     </span>
                     <DiceMark className="w-4 h-4" pips={palette.face} colorful />
                   </div>
@@ -117,13 +132,21 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
 
                 <div className={`pt-4 border-t border-[#E6E3EF] dark:border-[#282438] flex items-center justify-between text-xs font-semibold ${palette.accent}`}>
                   <span>
-                    {isExternal
-                      ? isEn
-                        ? `Open ${card.title}`
-                        : `เปิดดู ${card.title}`
-                      : isEn
-                        ? `Open ${card.title}`
-                        : `เปิดใช้งาน ${card.title}`}
+                    {isFansubMaintenance
+                      ? isAdminAuthenticated
+                        ? isEn
+                          ? `Open ${card.title} (Admin Only)`
+                          : `เปิดดู ${card.title} (Admin Only)`
+                        : isEn
+                          ? 'Under Maintenance'
+                          : 'ปิดปรับปรุงชั่วคราว'
+                      : isExternal
+                        ? isEn
+                          ? `Open ${card.title}`
+                          : `เปิดดู ${card.title}`
+                        : isEn
+                          ? `Open ${card.title}`
+                          : `เปิดใช้งาน ${card.title}`}
                   </span>
                   {isExternal ? (
                     <ExternalLink className="w-4 h-4 group-hover:translate-x-0.5 group-hover:-translate-y-0.5 transition-transform" />
