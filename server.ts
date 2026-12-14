@@ -2569,6 +2569,25 @@ async function startServer() {
     }
     next();
   });
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (
+      (process.env.MAINTENANCE_MODE || '').trim().toLowerCase() === 'true' &&
+      req.path !== '/api/health'
+    ) {
+      safeSetHeader(res, 'Cache-Control', 'no-store, no-cache, must-revalidate');
+      safeSetHeader(res, 'Retry-After', '300');
+      if (req.path.startsWith('/api/')) {
+        res.status(503).json({
+          error: 'MAINTENANCE_MODE',
+          message: 'เว็บไซต์อยู่ระหว่างปรับปรุงชั่วคราว',
+        });
+        return;
+      }
+      res.status(503).send('เว็บไซต์อยู่ระหว่างปรับปรุงชั่วคราว');
+      return;
+    }
+    next();
+  });
   const PORT = Number(process.env.PORT) || 3000;
   const HOST = (process.env.HOST || '0.0.0.0').trim() || '0.0.0.0';
   const uploadsDir = path.resolve(__dirname, 'public', 'uploads');
