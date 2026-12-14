@@ -6023,7 +6023,7 @@ export function AdminSiteSettingsManager() {
           'สวัสดีพี่ไพรซ์ทุกคนค้าบ น้องเว็บไพรซ์กำลังช่วยดูแลและอัปเดตข้อมูลบนเว็บไซต์ให้ลื่นไหลและน่าใช้งานยิ่งขึ้น อดใจรออีกนิดนึงน้าค้าบ เสร็จแล้วจะรีบกลับมาให้พี่ ๆ ได้ดูข่าวสาร ตารางงาน และแบ่งปันรูปภาพน้องไดซ์กันต่อเลยค้าบ!',
         completionTimeText:
           prev.maintenanceMode?.completionTimeText ??
-          'ยังไม่มีกำหนดการที่จะแล้วเสร็จ ขออภัยในความไม่สะดวกค้าบ',
+          'โดยจะแล้วเสร็จในเวลา 20:00 น. (ตามเวลาประเทศไทย)',
         targetHourBkk: prev.maintenanceMode?.targetHourBkk ?? 20,
         targetMinuteBkk: prev.maintenanceMode?.targetMinuteBkk ?? 0,
         ...patch,
@@ -6080,7 +6080,7 @@ export function AdminSiteSettingsManager() {
               className={inputCls}
               value={
                 settings.maintenanceMode?.completionTimeText ??
-                'ยังไม่มีกำหนดการที่จะแล้วเสร็จ ขออภัยในความไม่สะดวกค้าบ'
+                'โดยจะแล้วเสร็จในเวลา 20:00 น. (ตามเวลาประเทศไทย)'
               }
               onChange={(e) => updateMaintenance({ completionTimeText: e.target.value })}
             />
