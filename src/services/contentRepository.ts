@@ -1,4 +1,5 @@
 import { Language } from '../context/LanguageContext';
+import { FEATURE_FLAGS } from '../config/features';
 import { megaMenuColumns } from '../data/navigation';
 
 type EnTranslationsModule = typeof import('../data/enTranslations');
@@ -48,11 +49,22 @@ export const contentRepository = {
   },
 
   getNavigation() {
+    const filteredMegaColumns = megaMenuColumns.map((col) => ({
+      ...col,
+      href: !FEATURE_FLAGS.littleGalaxyEnabled && col.href === '/little-galaxy' ? '/prize-guide' : col.href,
+      links: col.links.filter(
+        (l) =>
+          l.isVisible &&
+          (FEATURE_FLAGS.galleryEnabled || (l.id !== 'mm-d-gallery' && l.href !== '/gallery')) &&
+          (FEATURE_FLAGS.littleGalaxyEnabled ||
+            (l.id !== 'mm-p-galaxy' && l.href !== '/little-galaxy'))
+      ),
+    }));
     return {
       menuItems: [...cmsStore.getMenus()]
         .filter((item) => item.isVisible)
         .sort((a, b) => a.order - b.order),
-      megaMenuColumns,
+      megaMenuColumns: filteredMegaColumns,
       megaMenuSpotlights: cmsStore.getSpotlights(),
     };
   },
@@ -158,7 +170,7 @@ export const contentRepository = {
     const rawNews = cmsStore.getNews().filter((n) => n.status === 'published');
     const rawSchedules = cmsStore.getSchedules();
     const rawWorks = cmsStore.getWorks();
-    const rawGallery = cmsStore.getGalleryItems();
+    const rawGallery = FEATURE_FLAGS.galleryEnabled ? cmsStore.getGalleryItems() : [];
     const rawArtists = cmsStore.getArtists();
     const rawFaqs = cmsStore.getFaqs().filter((f) => f.isVisible !== false);
 

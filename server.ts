@@ -42,6 +42,7 @@ import { registerContactRoutes } from './serverContact.ts';
 import { registerDiceChartRoutes } from './serverDiceChart.ts';
 import { registerMvCounterRoutes } from './serverMvCounter.ts';
 import { registerFansubRoutes } from './serverFansub.ts';
+import { FEATURE_FLAGS } from './src/config/features.ts';
 import {
   buildR2PublicUrl,
   createR2PresignedPutUrl,
@@ -1326,10 +1327,29 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
 
   if (nextState.prizeGuide && typeof nextState.prizeGuide === 'object' && !Array.isArray(nextState.prizeGuide)) {
     const pg = { ...(nextState.prizeGuide as Record<string, unknown>) };
+    let pgChanged = false;
     if (pg.documentaryButtonLabel === 'สารคดีน้องไดซ์') {
       pg.documentaryButtonLabel = 'DOCUMENTARY OF DICE';
+      pgChanged = true;
+    }
+    if (!FEATURE_FLAGS.galleryEnabled && Array.isArray(pg.banners)) {
+      pg.banners = (pg.banners as Array<Record<string, unknown>>).filter(
+        (b) => b && b.id !== 'pg-gallery' && b.href !== '/gallery'
+      );
+      pgChanged = true;
+    }
+    if (pgChanged) {
       nextState = { ...nextState, prizeGuide: pg };
     }
+  }
+
+  if (!FEATURE_FLAGS.littleGalaxyEnabled && Array.isArray(nextState.homepageSections)) {
+    nextState = {
+      ...nextState,
+      homepageSections: (nextState.homepageSections as Array<Record<string, unknown>>).map((sec) =>
+        sec && sec.id === 'little-galaxy' ? { ...sec, visible: false } : sec
+      ),
+    };
   }
 
   if (Array.isArray(nextState.menus)) {
@@ -1344,7 +1364,10 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
         m.id !== 'nav-universe' &&
         m.href !== '/universe' &&
         m.id !== 'nav-memory-chain' &&
-        m.href !== '/memory-chain'
+        m.href !== '/memory-chain' &&
+        (FEATURE_FLAGS.galleryEnabled || (m.id !== 'nav-gallery' && m.href !== '/gallery')) &&
+        (FEATURE_FLAGS.littleGalaxyEnabled ||
+          (m.id !== 'nav-little-galaxy' && m.href !== '/little-galaxy'))
     );
     const hasPrizeGuide = filteredMenus.some(
       (m) => m.id === 'nav-prize-guide' || m.href === '/prize-guide'
@@ -1378,18 +1401,20 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
         }
       }
     }
-    const hasLittleGalaxyNav = filteredMenus.some(
-      (m) => m.id === 'nav-little-galaxy' || m.href === '/little-galaxy'
-    );
-    if (!hasLittleGalaxyNav) {
-      filteredMenus.push({
-        id: 'nav-little-galaxy',
-        label: 'Little Galaxy',
-        href: '/little-galaxy',
-        order: 9,
-        isVisible: true,
-        hasMegaMenu: false,
-      });
+    if (FEATURE_FLAGS.littleGalaxyEnabled) {
+      const hasLittleGalaxyNav = filteredMenus.some(
+        (m) => m.id === 'nav-little-galaxy' || m.href === '/little-galaxy'
+      );
+      if (!hasLittleGalaxyNav) {
+        filteredMenus.push({
+          id: 'nav-little-galaxy',
+          label: 'Little Galaxy',
+          href: '/little-galaxy',
+          order: 9,
+          isVisible: true,
+          hasMegaMenu: false,
+        });
+      }
     }
     filteredMenus.sort((a, b) => Number(a.order ?? 99) - Number(b.order ?? 99));
     nextState = { ...nextState, menus: filteredMenus };
@@ -1405,7 +1430,12 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
           lnk.href !== '/social-update' &&
           lnk.id !== 'mm-ext-fansub' &&
           lnk.href !== '/extension/fansub' &&
-          !(col.id === 'col-works' && (lnk.id === 'mm-w-fansub' || lnk.href === '/fansub'))
+          !(col.id === 'col-works' && (lnk.id === 'mm-w-fansub' || lnk.href === '/fansub')) &&
+          (FEATURE_FLAGS.galleryEnabled || (lnk.id !== 'mm-d-gallery' && lnk.href !== '/gallery')) &&
+          (FEATURE_FLAGS.littleGalaxyEnabled ||
+            (lnk.id !== 'mm-p-galaxy' &&
+              lnk.id !== 'mm-all-little-galaxy' &&
+              lnk.href !== '/little-galaxy'))
       );
       if (col.id === 'col-prize') {
         const hasFansubLink = filteredLinks.some(
@@ -1445,31 +1475,40 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
             lnk.id !== 'mm-all-universe' &&
             lnk.href !== '/universe' &&
             lnk.id !== 'mm-all-memory-chain' &&
-            lnk.href !== '/memory-chain'
+            lnk.href !== '/memory-chain' &&
+            (FEATURE_FLAGS.littleGalaxyEnabled ||
+              (lnk.id !== 'mm-all-little-galaxy' && lnk.href !== '/little-galaxy'))
         );
-        const hasLittleGalaxy = cleanedLinks.some(
-          (lnk) => lnk.id === 'mm-all-little-galaxy' || lnk.href === '/little-galaxy'
-        );
-        if (!hasLittleGalaxy) {
-          const galEntry = {
-            id: 'mm-all-little-galaxy',
-            label: 'A Little Galaxy for DICE',
-            href: '/little-galaxy',
-            isVisible: true,
-          };
-          const worksIdx = cleanedLinks.findIndex(
-            (lnk) => lnk.id === 'mm-all-works' || lnk.href === '/works'
+        if (FEATURE_FLAGS.littleGalaxyEnabled) {
+          const hasLittleGalaxy = cleanedLinks.some(
+            (lnk) => lnk.id === 'mm-all-little-galaxy' || lnk.href === '/little-galaxy'
           );
-          if (worksIdx >= 0) {
-            cleanedLinks.splice(worksIdx + 1, 0, galEntry);
-          } else {
-            cleanedLinks.unshift(galEntry);
+          if (!hasLittleGalaxy) {
+            const galEntry = {
+              id: 'mm-all-little-galaxy',
+              label: 'A Little Galaxy for DICE',
+              href: '/little-galaxy',
+              isVisible: true,
+            };
+            const worksIdx = cleanedLinks.findIndex(
+              (lnk) => lnk.id === 'mm-all-works' || lnk.href === '/works'
+            );
+            if (worksIdx >= 0) {
+              cleanedLinks.splice(worksIdx + 1, 0, galEntry);
+            } else {
+              cleanedLinks.unshift(galEntry);
+            }
           }
         }
         filteredLinks.splice(0, filteredLinks.length, ...cleanedLinks);
       }
+      const nextColHref =
+        !FEATURE_FLAGS.littleGalaxyEnabled && col.href === '/little-galaxy'
+          ? '/prize-guide'
+          : col.href;
       return {
         ...col,
+        href: nextColHref,
         links: filteredLinks,
       };
     });
@@ -3676,6 +3715,11 @@ async function startServer() {
 
   // Public Community Gallery read endpoint with Brotli/Gzip RAM cache & stampede protection
   app.get('/api/gallery/items', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      safeSetHeader(res, 'Cache-Control', 'no-store');
+      res.json({ ok: true, items: [], disabled: true });
+      return;
+    }
     try {
       const bypassCache = req.query.fresh === '1';
       if (!bypassCache && galleryResponseCache && Date.now() - galleryResponseCache.builtAt < CLOUD_CACHE_TTL_MS) {
@@ -5205,6 +5249,10 @@ async function startServer() {
 
   // Member Account Dashboard: List My Posted Gallery Media
   app.get('/api/member-auth/my-posts', requireMemberSession, async (req: MemberRequest, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      res.json({ ok: true, items: [], disabled: true });
+      return;
+    }
     try {
       const cmsState = await readCmsStateFile(cmsStateFile);
       const fanItems = Array.isArray(cmsState.fanGalleryItems) ? cmsState.fanGalleryItems : [];
@@ -5223,6 +5271,13 @@ async function startServer() {
 
   // Member Account OR Admin: Delete Posted Gallery Media
   app.delete('/api/gallery/items/:id', async (req: MemberRequest, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'คลังภาพ Gallery ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     try {
       const targetId = typeof req.params.id === 'string' ? req.params.id.trim() : '';
       if (!targetId) {
@@ -5583,6 +5638,16 @@ async function startServer() {
 
   // Gallery Post Comments: List comments for an item (hydrated with fresh PRIZE member names/avatars)
   app.get('/api/gallery/items/:id/comments', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      res.json({
+        ok: true,
+        itemId: typeof req.params.id === 'string' ? req.params.id.trim().slice(0, 80) : '',
+        comments: [],
+        total: 0,
+        disabled: true,
+      });
+      return;
+    }
     try {
       const itemId = typeof req.params.id === 'string' ? req.params.id.trim().slice(0, 80) : '';
       if (!isSafeRecordKey(itemId)) {
@@ -5616,6 +5681,13 @@ async function startServer() {
 
   // Gallery Post Comments: Create comment (PRIZE Member verified + spam/NSFW moderation)
   app.post('/api/gallery/items/:id/comments', requireMemberSession, async (req: MemberRequest, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'คลังภาพ Gallery ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     try {
       const itemId = typeof req.params.id === 'string' ? req.params.id.trim().slice(0, 80) : '';
       if (!isSafeRecordKey(itemId)) {
@@ -5763,6 +5835,13 @@ async function startServer() {
 
   // Gallery Post Comments: Delete own comment (or post owner / Admin)
   app.delete('/api/gallery/items/:id/comments/:commentId', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'คลังภาพ Gallery ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     try {
       const itemId = typeof req.params.id === 'string' ? req.params.id.trim().slice(0, 80) : '';
       const commentId =
@@ -5894,6 +5973,13 @@ async function startServer() {
       limit: '25mb',
     }),
     async (req: MemberRequest, res: Response) => {
+      if (!FEATURE_FLAGS.galleryEnabled) {
+        res.status(503).json({
+          error: 'FEATURE_TEMPORARILY_DISABLED',
+          message: 'คลังภาพ Gallery ปิดให้บริการชั่วคราว',
+        });
+        return;
+      }
       try {
         req.setTimeout?.(0);
         const clientIp = req.ip || 'unknown';
@@ -6034,6 +6120,13 @@ async function startServer() {
 
   // Member-Verified Gallery Entry Submission (Only Image / Video categories + Spam & NSFW text check)
   app.post('/api/gallery/items', requireMemberSession, async (req: MemberRequest, res: Response) => {
+    if (!FEATURE_FLAGS.galleryEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'คลังภาพ Gallery ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     try {
       const clientIp = req.ip || 'unknown';
       const member = req.memberUser!;
@@ -6921,10 +7014,14 @@ async function startServer() {
   const computeServerMetricsSummary = async () => {
     const [cmsState, fanBackup, galaxyRaw, contactRaw, analytics] = await Promise.all([
       readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
-      readFanGalleryBackup(fanGalleryBackupFile).catch(() => []),
-      readCloudBackedJson<{ messages?: unknown[] }>(galaxyFile, { messages: [] }).catch(() => ({
-        messages: [],
-      })),
+      FEATURE_FLAGS.galleryEnabled
+        ? readFanGalleryBackup(fanGalleryBackupFile).catch(() => [])
+        : Promise.resolve([]),
+      FEATURE_FLAGS.littleGalaxyEnabled
+        ? readCloudBackedJson<{ messages?: unknown[] }>(galaxyFile, { messages: [] }).catch(() => ({
+            messages: [],
+          }))
+        : Promise.resolve({ messages: [] }),
       readCloudBackedJson<{ messages?: Array<{ status?: string }> }>(contactMessagesFile, {
         messages: [],
       }).catch(() => ({ messages: [] })),
@@ -7141,11 +7238,18 @@ async function startServer() {
             label: 'Database & Storage',
             cloudSynced: storageReady,
           },
-          littleGalaxy: {
-            status: 'operational',
-            label: 'Little Galaxy',
-            starCount: metrics.totalGalaxyStars,
-          },
+          littleGalaxy: FEATURE_FLAGS.littleGalaxyEnabled
+            ? {
+                status: 'operational',
+                label: 'Little Galaxy',
+                starCount: metrics.totalGalaxyStars,
+              }
+            : {
+                status: 'degraded',
+                label: 'Little Galaxy (Paused)',
+                starCount: 0,
+                disabled: true,
+              },
         },
         services: {
           webApi: { status: 'operational', label: 'Web API & SSR' },
@@ -7169,11 +7273,18 @@ async function startServer() {
             label: 'Cloudflare R2 Media CDN',
             configured: r2Cfg.configured,
           },
-          littleGalaxy: {
-            status: 'operational',
-            label: 'A Little Galaxy 3D',
-            starCount: metrics.totalGalaxyStars,
-          },
+          littleGalaxy: FEATURE_FLAGS.littleGalaxyEnabled
+            ? {
+                status: 'operational',
+                label: 'A Little Galaxy 3D',
+                starCount: metrics.totalGalaxyStars,
+              }
+            : {
+                status: 'degraded',
+                label: 'A Little Galaxy 3D (Paused)',
+                starCount: 0,
+                disabled: true,
+              },
           searchAndSeo: {
             status: 'operational',
             label: 'Search, Sitemap & SEO',

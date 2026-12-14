@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import { FEATURE_FLAGS } from '../config/features';
 import { cmsStore } from '../services/cmsStore';
 import { FanMemberUser } from '../types/cms';
 
@@ -112,9 +113,8 @@ export function MemberAuthProvider({ children }: { children: ReactNode }) {
       p === '/forgot-password' ||
       p === '/dashboard' ||
       p === '/account' ||
-      p === '/little-galaxy' ||
-      p === '/gallery' ||
-      p.startsWith('/gallery/');
+      (FEATURE_FLAGS.littleGalaxyEnabled && p === '/little-galaxy') ||
+      (FEATURE_FLAGS.galleryEnabled && (p === '/gallery' || p.startsWith('/gallery/')));
 
     const hydrateSession = () => {
       if (cancelled) return;

@@ -2,6 +2,7 @@ import type { Request } from 'express';
 import { artistMembers, OFFICIAL_DICE_SOCIAL_LINKS } from './src/data/artists.ts';
 import { defaultFaqs } from './src/data/faqs.ts';
 import { FANSUB_MAINTENANCE_ENABLED } from './src/data/fansubDefaults.ts';
+import { FEATURE_FLAGS } from './src/config/features.ts';
 import { newsItems as defaultNewsItems } from './src/data/news.ts';
 import { scheduleEvents as defaultSchedules } from './src/data/schedules.ts';
 import { siteSettings as defaultSiteSettings } from './src/data/siteSettings.ts';
@@ -906,7 +907,12 @@ export function buildSitemapXml(origin: string, cmsState?: Record<string, unknow
   const defaultLastmod = new Date(updatedMs).toISOString().slice(0, 10);
 
   const entries: Array<{ loc: string; lastmod: string; changefreq: string; priority: string }> = SITEMAP_PATHS
-    .filter((entry) => !(FANSUB_MAINTENANCE_ENABLED && entry.path === '/fansub'))
+    .filter(
+      (entry) =>
+        !(FANSUB_MAINTENANCE_ENABLED && entry.path === '/fansub') &&
+        !(!FEATURE_FLAGS.galleryEnabled && entry.path === '/gallery') &&
+        !(!FEATURE_FLAGS.littleGalaxyEnabled && entry.path === '/little-galaxy')
+    )
     .map(
       (entry) => ({
         loc: `${origin}${entry.path}`,
@@ -972,8 +978,14 @@ export function buildLlmsTxt(origin: string, cmsState?: Record<string, unknown>)
     `- [Schedule (#DICESCHEDULE)](${origin}/schedule): Calendar of upcoming open events, closed events, and broadcasts`,
     `- [News & Announcements](${origin}/news): Latest news, recaps, and event announcements`,
     `- [Music & Discography](${origin}/works): Complete catalog of singles, POSSIBILITIES (1st Studio Album), and unit releases`,
-    `- [Fan Gallery](${origin}/gallery): Photo and video gallery curated with PRIZE fandom`,
-    `- [A Little Galaxy for DICE](${origin}/little-galaxy): Standalone interactive galaxy where fans leave heartfelt star messages for the 10 DICE members`,
+    ...(FEATURE_FLAGS.galleryEnabled
+      ? [`- [Fan Gallery](${origin}/gallery): Photo and video gallery curated with PRIZE fandom`]
+      : []),
+    ...(FEATURE_FLAGS.littleGalaxyEnabled
+      ? [
+          `- [A Little Galaxy for DICE](${origin}/little-galaxy): Standalone interactive galaxy where fans leave heartfelt star messages for the 10 DICE members`,
+        ]
+      : []),
     `- [P'PRIZE Guide](${origin}/prize-guide): Starter guide and official SONRAY MUSIC / DICE links`,
     '',
     '## Organization, Support & Legal',
@@ -1236,7 +1248,13 @@ export function renderCompactSsrBody(
       .join('');
     mainSectionHtml = `<section><h2>สมาชิกวง DICE ทั้ง 10 คน (SONRAY MUSIC)</h2><p><a href="/dice">ภาพรวมวง DICE</a> · <a href="/dice/members">สมาชิก 10 คน</a> · <a href="/dice/about">ความหมายชื่อวงและยูนิต</a> · <a href="/dice/information">ประวัติและเส้นทางเดบิวต์</a></p><ul>${memberList}</ul></section>`;
   } else if (pathname.startsWith('/gallery')) {
-    mainSectionHtml = `<section><h2>คลังภาพและวิดีโอวง DICE (PRIZE Gallery)</h2><p>พื้นที่รวบรวมภาพถ่าย วิดีโอสเตจ และโมเมนต์ของสมาชิกวง DICE ทั้ง 10 คนจากแฟนคลับ PRIZE</p><p><a href="/dice/members">รู้จักสมาชิก DICE</a> · <a href="/schedule">ตารางงาน DICE</a> · <a href="/news">ข่าว DICE</a></p></section>`;
+    mainSectionHtml = FEATURE_FLAGS.galleryEnabled
+      ? `<section><h2>คลังภาพและวิดีโอวง DICE (PRIZE Gallery)</h2><p>พื้นที่รวบรวมภาพถ่าย วิดีโอสเตจ และโมเมนต์ของสมาชิกวง DICE ทั้ง 10 คนจากแฟนคลับ PRIZE</p><p><a href="/dice/members">รู้จักสมาชิก DICE</a> · <a href="/schedule">ตารางงาน DICE</a> · <a href="/news">ข่าว DICE</a></p></section>`
+      : `<section><h2>Gallery — ปิดให้บริการชั่วคราว</h2><p>หน้าคลังภาพ Gallery ปิดให้บริการชั่วคราว</p><p><a href="/">กลับหน้าหลัก PRIZE FOR DICE</a></p></section>`;
+  } else if (pathname === '/little-galaxy' || pathname.startsWith('/little-galaxy/') || pathname === '/memory-chain' || pathname.startsWith('/memory-chain/')) {
+    mainSectionHtml = FEATURE_FLAGS.littleGalaxyEnabled
+      ? `<section><h2>A Little Galaxy for DICE</h2><p><a href="/">PRIZE FOR DICE Home</a></p></section>`
+      : `<section><h2>A Little Galaxy for DICE — ปิดให้บริการชั่วคราว</h2><p>หน้า Little Galaxy ปิดให้บริการชั่วคราว</p><p><a href="/">กลับหน้าหลัก PRIZE FOR DICE</a></p></section>`;
   } else if (
     pathname === '/extension/fansub' ||
     pathname.startsWith('/extension/fansub/') ||
@@ -1269,11 +1287,19 @@ export function renderCompactSsrBody(
       .map((m) => `${escapeHtml(m.stageName)}${m.thaiName ? ` (${escapeHtml(m.thaiName)})` : ''}`)
       .join(', ');
 
+    const worksExtraLinks = [
+      '<a href="/works">ดูผลงานเพลงและอัลบั้มทั้งหมด →</a>',
+      ...(FEATURE_FLAGS.galleryEnabled ? ['<a href="/gallery">เปิดคลังภาพ Gallery</a>'] : []),
+      ...(FEATURE_FLAGS.littleGalaxyEnabled
+        ? ['<a href="/little-galaxy">A Little Galaxy for DICE</a>']
+        : []),
+    ].join(' · ');
+
     mainSectionHtml = [
       `<section><h2>วง DICE (ไดซ์) — SONRAY MUSIC</h2><p>DICE is a 10-member T-Pop boy group under SONRAY MUSIC (debuted March 19, 2024): ${membersSummary}. <a href="/dice/members">ดูประวัติสมาชิกทั้ง 10 คน</a> · <a href="/dice/about">ความหมายชื่อวงและยูนิต</a></p></section>`,
       `<section><h2>ตารางงาน DICE ล่าสุด (#DICESCHEDULE)</h2><ul>${schedList}</ul><p><a href="/schedule">ดูปฏิทินตารางงาน DICE ทั้งหมด →</a></p></section>`,
       `<section><h2>ข่าว DICE ล่าสุด (Latest News)</h2><ul>${newsList}</ul><p><a href="/news">อ่านข่าวสารวง DICE ทั้งหมด →</a></p></section>`,
-      `<section><h2>ผลงานเพลงและอัลบั้มของ DICE</h2><ul>${worksList}</ul><p><a href="/works">ดูผลงานเพลงและอัลบั้มทั้งหมด →</a> · <a href="/gallery">เปิดคลังภาพ Gallery</a> · <a href="/little-galaxy">A Little Galaxy for DICE</a></p></section>`,
+      `<section><h2>ผลงานเพลงและอัลบั้มของ DICE</h2><ul>${worksList}</ul><p>${worksExtraLinks}</p></section>`,
     ].join('');
   }
 

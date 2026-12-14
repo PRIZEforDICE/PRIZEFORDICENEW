@@ -1,4 +1,5 @@
 import { FANSUB_MAINTENANCE_ENABLED } from '../data/fansubDefaults';
+import { FEATURE_FLAGS } from '../config/features';
 
 export interface RouteSeoMeta {
   title: string;
@@ -52,24 +53,32 @@ export const PRIMARY_SITELINK_ITEMS: PrimarySitelinkItem[] = [
     schemaName: 'Works & Discography | ผลงานเพลง DICE',
     description: 'รวมผลงานเพลง อัลบั้ม POSSIBILITIES และซิงเกิลยูนิต DICEBLUE / DICERED',
   },
-  {
-    path: '/gallery',
-    navLabel: 'Gallery | คลังภาพ DICE',
-    schemaName: 'Gallery | คลังภาพและวิดีโอ DICE',
-    description: 'คลังภาพถ่ายและวิดีโอโมเมนต์สเตจของวง DICE โดยแฟนคลับ PRIZE',
-  },
+  ...(FEATURE_FLAGS.galleryEnabled
+    ? [
+        {
+          path: '/gallery',
+          navLabel: 'Gallery | คลังภาพ DICE',
+          schemaName: 'Gallery | คลังภาพและวิดีโอ DICE',
+          description: 'คลังภาพถ่ายและวิดีโอโมเมนต์สเตจของวง DICE โดยแฟนคลับ PRIZE',
+        },
+      ]
+    : []),
   {
     path: '/prize-guide',
     navLabel: "P'PRIZE Guide | คู่มือแฟนคลับ",
     schemaName: "P'PRIZE Guide | คู่มือแฟนคลับ DICE",
     description: 'คู่มือเริ่มต้นติดตามวง DICE สำหรับแฟนคลับใหม่และช่องทาง Official',
   },
-  {
-    path: '/little-galaxy',
-    navLabel: 'Little Galaxy | กาแล็กซีแห่งความทรงจำ',
-    schemaName: 'A Little Galaxy for DICE — PRIZE FOR DICE',
-    description: 'กาแล็กซีเล็ก ๆ ที่แฟนคลับสามารถฝากข้อความและกำลังใจถึงน้องไดซ์ทั้ง 10 คน',
-  },
+  ...(FEATURE_FLAGS.littleGalaxyEnabled
+    ? [
+        {
+          path: '/little-galaxy',
+          navLabel: 'Little Galaxy | กาแล็กซีแห่งความทรงจำ',
+          schemaName: 'A Little Galaxy for DICE — PRIZE FOR DICE',
+          description: 'กาแล็กซีเล็ก ๆ ที่แฟนคลับสามารถฝากข้อความและกำลังใจถึงน้องไดซ์ทั้ง 10 คน',
+        },
+      ]
+    : []),
   {
     path: '/about',
     navLabel: 'About Website | เกี่ยวกับเว็บ',

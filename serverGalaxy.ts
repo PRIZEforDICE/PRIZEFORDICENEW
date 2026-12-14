@@ -3,6 +3,7 @@ import { promisify } from 'util';
 import zlib from 'zlib';
 import type { Express, Request, RequestHandler, Response } from 'express';
 import type { SupabaseClient } from '@supabase/supabase-js';
+import { FEATURE_FLAGS } from './src/config/features.ts';
 
 const gzipAsync = promisify(zlib.gzip);
 const brotliAsync = promisify(zlib.brotliCompress);
@@ -781,6 +782,13 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
 
   // Real-time SSE stream
   app.get('/api/galaxy/stream', (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.littleGalaxyEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'Little Galaxy ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     if (sseClients.size >= MAX_GALAXY_SSE_CLIENTS) {
       res.status(503).json({ error: 'STREAM_CAPACITY_REACHED' });
       return;
@@ -877,12 +885,25 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
   };
 
   // Pre-warm default public Galaxy page in RAM immediately on server boot so first open is instant
-  setImmediate(() => {
-    void getSerializedPublicPage(150, 0).catch(() => null);
-  });
+  if (FEATURE_FLAGS.littleGalaxyEnabled) {
+    setImmediate(() => {
+      void getSerializedPublicPage(150, 0).catch(() => null);
+    });
+  }
 
   // Public GET paginated message stars or search across all visible stars (?q=...)
   app.get('/api/galaxy/messages', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.littleGalaxyEnabled) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        stars: [],
+        totalCount: 0,
+        hasMore: false,
+        storageMode: 'cloud-storage-fallback',
+        disabled: true,
+      });
+      return;
+    }
     try {
       const rawQuery = typeof req.query.q === 'string' ? sanitizeText(req.query.q, 80) : '';
       const bypassCache = req.query.fresh === '1';
@@ -950,6 +971,17 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
 
   // Public GET user's own stars by locally saved IDs (?ids=...) and/or authenticated member account
   app.get('/api/galaxy/my-stars', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.littleGalaxyEnabled) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        stars: [],
+        totalCount: 0,
+        hasMore: false,
+        storageMode: 'cloud-storage-fallback',
+        disabled: true,
+      });
+      return;
+    }
     try {
       const rawIds = typeof req.query.ids === 'string' ? req.query.ids : '';
       const idList = rawIds
@@ -995,6 +1027,13 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
 
   // Public POST leave a warm message on a Dice Star
   app.post('/api/galaxy/messages', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.littleGalaxyEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'Little Galaxy ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     try {
       const ip = getClientIp(req);
       const member = await resolveOptionalMember(req).catch(() => null);
@@ -1213,6 +1252,13 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
 
   // Public POST report inappropriate star message
   app.post('/api/galaxy/reports', async (req: Request, res: Response) => {
+    if (!FEATURE_FLAGS.littleGalaxyEnabled) {
+      res.status(503).json({
+        error: 'FEATURE_TEMPORARILY_DISABLED',
+        message: 'Little Galaxy ปิดให้บริการชั่วคราว',
+      });
+      return;
+    }
     try {
       const ip = getClientIp(req);
       if (!checkRateLimit(`galaxy-report:${ip}`, 8, 15 * 60 * 1000)) {
