@@ -134,17 +134,24 @@ function normalizeTopMenus(rawMenus: NavMenuItem[]): NavMenuItem[] {
   const hasExtension = filtered.some(
     (m) => m.id === 'nav-extension' || m.href === '/extension'
   );
-  if (!hasExtension) {
-    filtered.push({
-      id: 'nav-extension',
-      label: 'Extension',
-      href: '/extension',
-      order: 7,
-      isVisible: true,
-      hasMegaMenu: false,
-    });
-  }
-  return filtered.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
+  const ensured = hasExtension
+    ? filtered.map((m) =>
+        m.id === 'nav-extension' || m.href === '/extension'
+          ? { ...m, isVisible: true }
+          : m
+      )
+    : [
+        ...filtered,
+        {
+          id: 'nav-extension',
+          label: 'Extension',
+          href: '/extension',
+          order: 7,
+          isVisible: true,
+          hasMegaMenu: false,
+        },
+      ];
+  return ensured.sort((a, b) => (a.order ?? 99) - (b.order ?? 99));
 }
 
 interface EngagementMetricEntry {

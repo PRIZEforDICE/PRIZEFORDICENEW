@@ -1,5 +1,5 @@
 import { motion } from 'motion/react';
-import { Activity, ArrowUpRight, BarChart3, Dices, ExternalLink, Subtitles, Wrench } from 'lucide-react';
+import { Activity, ArrowUpRight, BarChart3, ExternalLink, Subtitles, Wrench } from 'lucide-react';
 import { useLanguage } from '../../context/LanguageContext';
 import { localizeExtensionCards } from '../../data/enTranslations';
 import { extensionMenuCards } from '../../data/extensions';
@@ -96,7 +96,7 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
                     <Icon className="w-6 h-6" />
                   </div>
                   <div className="inline-flex items-center gap-2">
-                    <span className={`text-[11px] font-semibold px-3 py-1 rounded-full ${palette.badge}`}>
+                    <span className={`text-[11px] font-semibold ${palette.accent}`}>
                       {card.badge}
                     </span>
                     <DiceMark className="w-4 h-4" pips={palette.face} colorful />
@@ -168,37 +168,6 @@ export function ExtensionHubPage({ onNavigate }: ExtensionHubPageProps) {
             );
           })}
         </div>
-
-        <motion.button
-          type="button"
-          initial={{ opacity: 0, y: 14 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.32, delay: 0.12, ease: [0.16, 1, 0.3, 1] }}
-          whileHover={{ y: -2 }}
-          onClick={() => onNavigate('/game')}
-          className="w-full text-left rounded-3xl border border-[#DFD6FF] dark:border-[#392E63] bg-gradient-to-r from-[#F8F5FF] via-white to-[#F0F9FF] dark:from-[#1B1630] dark:via-[#15131E] dark:to-[#131C2E] hover:border-[#6D4AFF] p-6 sm:p-7 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs transition-colors cursor-pointer"
-        >
-          <div className="flex items-start gap-4">
-            <div className="w-12 h-12 rounded-2xl bg-[#6D4AFF] text-white flex items-center justify-center shrink-0">
-              <Dices className="w-6 h-6" />
-            </div>
-            <div className="space-y-1">
-              <p className="text-xs font-bold uppercase tracking-wider text-[#6D4AFF] dark:text-[#B9A7FF]">
-                3D Hybrid Fan Game Experience
-              </p>
-              <h2 className="text-xl font-bold text-[#22212A] dark:text-[#F4F3F8]">
-                DICE GAME WORLD
-              </h2>
-              <p className="text-sm text-[#777584] dark:text-[#A19DB2]">
-                A Little World Made for DICE Fans — สำรวจลาน Plaza 3 มิติ แต่งห้อง Fan Space สะสม Photocard และเล่น 5 มินิเกมได้ทันที
-              </p>
-            </div>
-          </div>
-          <span className="h-10 px-4 rounded-xl bg-[#6D4AFF] text-white text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
-            <span>เข้าสู่โลกเกม (/game)</span>
-            <ArrowUpRight className="w-4 h-4" />
-          </span>
-        </motion.button>
 
         <PageCustomBlocks pageKey="extension" onNavigate={onNavigate} />
       </div>

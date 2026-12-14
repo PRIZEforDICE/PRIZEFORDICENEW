@@ -68,6 +68,7 @@ import {
   MEMBER_HASHTAGS,
   OFFICIAL_DICE_TAGS,
 } from '../types/cms';
+import { DiceBackgroundDecor } from './DiceBackgroundDecor';
 import { DiceMark } from './DiceMark';
 import { ModalPortal, useBodyScrollLock } from './ModalPortal';
 import { PageCustomBlocks } from './PageCustomBlocks';
@@ -172,146 +173,6 @@ const HOT_SEARCH_TAGS = [
   '#OTTOsippavitch',
   '#FRAMEtanannat',
 ];
-
-function ColorlessCrystalDieSvg({
-  size = 110,
-  idSuffix,
-}: {
-  size?: number;
-  idSuffix: string;
-}) {
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox="0 0 120 120"
-      fill="none"
-      aria-hidden="true"
-      className="select-none"
-    >
-      <defs>
-        <linearGradient id={`crystal-top-${idSuffix}`} x1="20" y1="14" x2="100" y2="56" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.16" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0.04" />
-        </linearGradient>
-        <linearGradient id={`crystal-left-${idSuffix}`} x1="18" y1="36" x2="60" y2="106" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.10" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0.02" />
-        </linearGradient>
-        <linearGradient id={`crystal-right-${idSuffix}`} x1="102" y1="36" x2="60" y2="106" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="currentColor" stopOpacity="0.06" />
-          <stop offset="100%" stopColor="currentColor" stopOpacity="0.015" />
-        </linearGradient>
-      </defs>
-      {/* Top translucent facet */}
-      <path
-        d="M60 12 L98 34 L60 56 L22 34 Z"
-        fill={`url(#crystal-top-${idSuffix})`}
-        stroke="currentColor"
-        strokeOpacity="0.28"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      {/* Left translucent facet */}
-      <path
-        d="M22 34 L60 56 L60 104 L22 82 Z"
-        fill={`url(#crystal-left-${idSuffix})`}
-        stroke="currentColor"
-        strokeOpacity="0.24"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      {/* Right translucent facet */}
-      <path
-        d="M98 34 L60 56 L60 104 L98 82 Z"
-        fill={`url(#crystal-right-${idSuffix})`}
-        stroke="currentColor"
-        strokeOpacity="0.22"
-        strokeWidth="1.2"
-        strokeLinejoin="round"
-      />
-      {/* Inner frosted crystal specular highlight */}
-      <path
-        d="M60 17 L90 34.5 L60 51.5 L30 34.5 Z"
-        stroke="currentColor"
-        strokeOpacity="0.16"
-        strokeWidth="0.9"
-        strokeLinejoin="round"
-      />
-      {/* Colorless frosted pips (Top: 1, Left: 2, Right: 3) */}
-      <ellipse cx="60" cy="34" rx="4.2" ry="2.6" fill="currentColor" fillOpacity="0.24" />
-      <circle cx="34" cy="54" r="3" fill="currentColor" fillOpacity="0.20" />
-      <circle cx="48" cy="80" r="3" fill="currentColor" fillOpacity="0.20" />
-      <circle cx="72" cy="60" r="2.9" fill="currentColor" fillOpacity="0.18" />
-      <circle cx="79" cy="69" r="2.9" fill="currentColor" fillOpacity="0.18" />
-      <circle cx="86" cy="78" r="2.9" fill="currentColor" fillOpacity="0.18" />
-    </svg>
-  );
-}
-
-const FLOATING_GALLERY_DICE = [
-  { id: 'd1', top: '6%', left: '14%', size: 118, rotate: -14, dx: 12, dy: -16, dur: 11 },
-  { id: 'd2', top: '14%', right: '8%', size: 148, rotate: 18, dx: -14, dy: 18, dur: 13 },
-  { id: 'd3', top: '38%', left: '5%', size: 96, rotate: 24, dx: 10, dy: 14, dur: 10 },
-  { id: 'd4', top: '44%', left: '52%', size: 132, rotate: -22, dx: -12, dy: -14, dur: 14 },
-  { id: 'd5', top: '66%', right: '14%', size: 112, rotate: 12, dx: 14, dy: -18, dur: 12 },
-  { id: 'd6', top: '76%', left: '22%', size: 142, rotate: -9, dx: -10, dy: 12, dur: 15 },
-  { id: 'd7', top: '26%', right: '28%', size: 84, rotate: 31, dx: 8, dy: 12, dur: 9 },
-];
-
-function GalleryCrystalDiceBg() {
-  const floatClasses = [
-    'pfd-bg-float-a',
-    'pfd-bg-float-b',
-    'pfd-bg-float-c',
-    'pfd-bg-float-d',
-    'pfd-bg-float-e',
-    'pfd-bg-float-a',
-    'pfd-bg-float-b',
-  ];
-  return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none fixed inset-0 overflow-hidden z-0 text-[#4F4B66]/70 dark:text-white/75 [contain:strict]"
-    >
-      {/* Pure radial gradients (zero CSS blur filter repaint on scroll) */}
-      <div
-        className="absolute -top-28 -left-24 w-[460px] h-[460px] rounded-full opacity-70 dark:opacity-35"
-        style={{
-          background: 'radial-gradient(circle, rgba(255,255,255,0.55) 0%, transparent 70%)',
-        }}
-      />
-      <div
-        className="absolute top-1/3 right-[-110px] w-[500px] h-[500px] rounded-full opacity-70 dark:opacity-40"
-        style={{
-          background: 'radial-gradient(circle, rgba(158,135,255,0.16) 0%, transparent 72%)',
-        }}
-      />
-      <div
-        className="absolute -bottom-24 left-1/3 w-[440px] h-[440px] rounded-full opacity-65 dark:opacity-30"
-        style={{
-          background: 'radial-gradient(circle, rgba(255,255,255,0.45) 0%, transparent 70%)',
-        }}
-      />
-
-      {FLOATING_GALLERY_DICE.map((die, idx) => (
-        <div
-          key={die.id}
-          style={{
-            top: die.top,
-            left: 'left' in die ? die.left : undefined,
-            right: 'right' in die ? die.right : undefined,
-          }}
-          className={`absolute opacity-55 will-change-transform ${floatClasses[idx % floatClasses.length]}`}
-        >
-          <div style={{ transform: `rotate(${die.rotate}deg)` }}>
-            <ColorlessCrystalDieSvg size={die.size} idSuffix={die.id} />
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function deterministicShuffleWeight(id: string, seed: number): number {
   let h = (seed ^ 0x9e3779b9) >>> 0;
@@ -2985,6 +2846,8 @@ export function GallerySection({
                               <img
                                 src={resolveOptimizedImageUrl(uploaderAvatar, 80)}
                                 alt={uploaderDisplayName}
+                                loading="lazy"
+                                decoding="async"
                                 className="w-4 h-4 rounded-full object-cover shrink-0"
                               />
                             ) : (
@@ -3099,6 +2962,8 @@ export function GallerySection({
                             <img
                               src={resolveOptimizedImageUrl(memberUser.avatarUrl, 80)}
                               alt={memberUser.displayName}
+                              loading="lazy"
+                              decoding="async"
                               className="w-8 h-8 rounded-full object-cover shrink-0 border border-white/20 mt-0.5"
                             />
                           ) : (
@@ -3194,6 +3059,8 @@ export function GallerySection({
                                 <img
                                   src={resolveOptimizedImageUrl(cmt.authorAvatar, 80)}
                                   alt={cmt.authorName}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5 border border-white/20"
                                 />
                               ) : (
@@ -3395,7 +3262,7 @@ export function GallerySection({
                     onClick={toggleDesktopSidebar}
                     title={isEn ? 'Expand sidebar' : 'กางแถบเมนู'}
                     aria-label={isEn ? 'Expand sidebar' : 'กางแถบเมนู'}
-                    className="hidden lg:inline-flex w-11 h-9 rounded-xl border border-[#E6E2F3] dark:border-[#2C2544] bg-[#F8F6FF] dark:bg-[#1B172B] items-center justify-center text-[#5A566B] dark:text-[#B9B4CC] hover:text-[#6D4AFF] hover:border-[#6D4AFF]/50 transition-colors cursor-pointer"
+                    className="hidden lg:inline-flex w-11 h-9 rounded-xl border border-[#E6E3EF] dark:border-[#282438] bg-[#F7F7FA] dark:bg-[#1B172B] items-center justify-center text-[#5A566B] dark:text-[#B9B4CC] hover:text-[#6D4AFF] hover:border-[#6D4AFF]/50 transition-colors cursor-pointer"
                   >
                     <PanelLeftOpen className="w-4 h-4" />
                   </button>
@@ -3444,14 +3311,14 @@ export function GallerySection({
                     onClick={toggleDesktopSidebar}
                     title={isEn ? 'Collapse sidebar' : 'พับแถบเมนู'}
                     aria-label={isEn ? 'Collapse sidebar' : 'พับแถบเมนู'}
-                    className="hidden lg:inline-flex w-8 h-8 rounded-xl border border-[#E6E2F3] dark:border-[#2C2544] bg-[#F8F6FF] dark:bg-[#1B172B] items-center justify-center text-[#5A566B] dark:text-[#B9B4CC] hover:text-[#6D4AFF] hover:border-[#6D4AFF]/50 transition-colors cursor-pointer shrink-0"
+                    className="hidden lg:inline-flex w-8 h-8 rounded-xl border border-[#E6E3EF] dark:border-[#282438] bg-[#F7F7FA] dark:bg-[#1B172B] items-center justify-center text-[#5A566B] dark:text-[#B9B4CC] hover:text-[#6D4AFF] hover:border-[#6D4AFF]/50 transition-colors cursor-pointer shrink-0"
                   >
                     <PanelLeftClose className="w-4 h-4" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setMobileSidebarOpen(false)}
-                    className="lg:hidden w-9 h-9 rounded-xl border border-[#E6E2F3] dark:border-[#2C2544] inline-flex items-center justify-center text-[#777584] hover:text-[#22212A] dark:hover:text-white cursor-pointer shrink-0"
+                    className="lg:hidden w-9 h-9 rounded-xl border border-[#E6E3EF] dark:border-[#282438] inline-flex items-center justify-center text-[#777584] hover:text-[#22212A] dark:hover:text-white cursor-pointer shrink-0"
                     aria-label={isEn ? 'Close menu' : 'ปิดเมนู'}
                   >
                     <X className="w-4 h-4" />
@@ -3546,6 +3413,8 @@ export function GallerySection({
                   <img
                     src={resolveOptimizedImageUrl(memberUser.avatarUrl, 160)}
                     alt={memberUser.displayName}
+                    loading="lazy"
+                    decoding="async"
                     referrerPolicy="no-referrer"
                     onError={(e) => {
                       const img = e.currentTarget;
@@ -3710,14 +3579,14 @@ export function GallerySection({
     };
 
     return (
-      <div className="relative min-h-screen bg-[#ECE9F6]/75 dark:bg-[#0D0B14] text-[#22212A] dark:text-[#F4F3F8] flex overflow-x-clip">
-        {/* Floating Colorless Translucent Crystal Dice Background */}
-        <GalleryCrystalDiceBg />
+      <div className="relative min-h-screen bg-[#FFFFFF] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8] flex overflow-x-clip">
+        {/* Shared Site Ambient Background */}
+        <DiceBackgroundDecor />
 
         {/* Desktop Left Sidebar (Collapsible Rail <-> Full Sidebar) */}
         <aside
           aria-label="Gallery sidebar"
-          className={`hidden lg:block shrink-0 bg-white/90 dark:bg-[#13111C]/92 backdrop-blur-xl border-r border-[#E4DFF3]/90 dark:border-[#2C2544]/90 sticky top-0 h-screen overflow-y-auto overflow-x-hidden z-20 transition-[width] duration-200 ease-out ${
+          className={`hidden lg:block shrink-0 bg-white/90 dark:bg-[#15131E]/92 backdrop-blur-xl border-r border-[#E6E3EF] dark:border-[#282438] sticky top-0 h-screen overflow-y-auto overflow-x-hidden z-20 transition-[width] duration-200 ease-out ${
             sidebarCollapsed ? 'w-[76px]' : 'w-64 xl:w-[272px]'
           }`}
         >
@@ -3742,7 +3611,7 @@ export function GallerySection({
                 exit={{ x: '-100%' }}
                 transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
                 onClick={(e) => e.stopPropagation()}
-                className="w-[min(288px,86vw)] h-full bg-white/95 dark:bg-[#13111C]/95 backdrop-blur-xl border-r border-[#E4DFF3]/90 dark:border-[#2C2544]/90 shadow-2xl overflow-y-auto"
+                className="w-[min(288px,86vw)] h-full bg-white/95 dark:bg-[#15131E]/95 backdrop-blur-xl border-r border-[#E6E3EF] dark:border-[#282438] shadow-2xl overflow-y-auto"
               >
                 {renderSidebarContent(false)}
               </motion.aside>
@@ -3753,7 +3622,7 @@ export function GallerySection({
         {/* Right Main Content Area */}
         <div className="relative z-10 flex-1 min-w-0 flex flex-col">
           {/* Mobile & Tablet Top Bar */}
-          <header className="lg:hidden sticky top-0 z-30 bg-white/92 dark:bg-[#13111C]/92 backdrop-blur-xl border-b border-[#E4DFF3]/90 dark:border-[#2C2544]/90 px-3 sm:px-5 pt-[env(safe-area-inset-top)]">
+          <header className="lg:hidden sticky top-0 z-30 bg-white/92 dark:bg-[#15131E]/92 backdrop-blur-xl border-b border-[#E6E3EF] dark:border-[#282438] px-3 sm:px-5 pt-[env(safe-area-inset-top)]">
             <div className="h-14 flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
                 <button

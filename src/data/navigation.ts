@@ -51,6 +51,7 @@ export const megaMenuColumns: MegaMenuColumn[] = [
       { id: 'mm-p-galaxy', label: 'Little Galaxy', href: '/little-galaxy', isVisible: true },
       { id: 'mm-p-guide', label: 'คู่มือพี่ไพรซ์', href: '/prize-guide', isVisible: true },
       { id: 'mm-p-fanbase', label: 'ข้อมูลแฟนเบส', href: '/fanbase', isVisible: true },
+      { id: 'mm-p-fansub', label: 'FANSUB', href: '/fansub', isVisible: true },
     ],
   },
   {
@@ -63,7 +64,6 @@ export const megaMenuColumns: MegaMenuColumn[] = [
       { id: 'mm-w-all', label: 'ผลงานทั้งหมด', href: '/works', isVisible: true },
       { id: 'mm-w-music', label: 'All Song', href: '/works/music', isVisible: true },
       { id: 'mm-w-albums', label: 'Album', href: '/works/albums', isVisible: true },
-      { id: 'mm-w-fansub', label: 'FANSUB', href: '/fansub', isVisible: true },
       { id: 'mm-w-dicetube', label: 'DICETUBE', href: 'https://dicetube.prizefordice.com', isVisible: true },
       { id: 'mm-w-documentary', label: 'สารคดีน้องไดซ์', href: 'https://documentary.prizefordice.com', isVisible: true },
     ],

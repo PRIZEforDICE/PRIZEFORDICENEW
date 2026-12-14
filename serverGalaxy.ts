@@ -618,14 +618,25 @@ export function registerGalaxyRoutes(deps: RegisterGalaxyDeps): void {
               err && typeof err === 'object' && 'message' in err
                 ? String((err as { message?: unknown }).message || '')
                 : String(err || '');
-            // If Postgres table is not provisioned, use Supabase Storage cloud-backed JSON immediately
+            // If Postgres table is not provisioned or Supabase project is quota-restricted, use local/cloud-backed JSON immediately
             if (
               code === 'PGRST205' ||
               code === '42P01' ||
               msg.includes('Could not find the table') ||
-              msg.includes('does not exist')
+              msg.includes('does not exist') ||
+              /exceed_.*quota|exceed_cached_egress|project is restricted|upgrade their plan|spend caps|payment required/i.test(
+                msg
+              )
             ) {
-              sbReadyCache = { checkedAt: Date.now(), ready: false, tableMissing: true };
+              sbReadyCache = {
+                checkedAt: Date.now(),
+                ready: false,
+                tableMissing:
+                  code === 'PGRST205' ||
+                  code === '42P01' ||
+                  msg.includes('Could not find the table') ||
+                  msg.includes('does not exist'),
+              };
               break;
             }
             if (attempt === 0) {

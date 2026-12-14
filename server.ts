@@ -42,6 +42,23 @@ import { registerContactRoutes } from './serverContact.ts';
 import { registerDiceChartRoutes } from './serverDiceChart.ts';
 import { registerMvCounterRoutes } from './serverMvCounter.ts';
 import { registerFansubRoutes } from './serverFansub.ts';
+import {
+  buildR2PublicUrl,
+  createR2PresignedPutUrl,
+  deleteR2Object,
+  detectMediaTypeFromKeyOrMime,
+  downloadR2ObjectBuffer,
+  extractR2ObjectKeyFromUrl,
+  getR2Config,
+  getRecommendedR2CorsRules,
+  headR2Object,
+  listR2MediaObjects,
+  normalizeSafeR2ObjectKey,
+  recordMediaAssetMetadata,
+  removeMediaAssetMetadata,
+  R2_MEDIA_MAX_BYTES,
+  uploadBufferToR2,
+} from './serverR2.ts';
 
 const gzipAsync = promisify(zlib.gzip);
 const brotliAsync = promisify(zlib.brotliCompress);
@@ -75,6 +92,7 @@ type SharpFactory = (input: string | Buffer) => {
   rotate: () => any;
   resize: (opts: { width: number; withoutEnlargement?: boolean }) => any;
   webp: (opts: { quality?: number; effort?: number }) => any;
+  avif: (opts: { quality?: number; effort?: number }) => any;
   toFile: (file: string) => Promise<unknown>;
 };
 
@@ -486,6 +504,55 @@ function getSupabaseConfig() {
   };
 }
 
+const SYSTEM_CLOUD_BUCKET = 'pfd-system';
+const CLOUD_CACHE_TTL_MS = 120_000;
+const CLOUD_STALE_TTL_MS = 3_600_000;
+const SSR_CACHE_TTL_MS = 1_800_000;
+const MAX_SSR_CACHE_ENTRIES = 250;
+const MAX_SSE_CLIENTS = 40;
+const SUPABASE_DOWN_COOLDOWN_MS = 60_000;
+const SUPABASE_QUOTA_COOLDOWN_MS = 30 * 60_000;
+const HIGH_CHURN_CLOUD_SYNC_MIN_INTERVAL_MS = 5 * 60_000;
+const HIGH_CHURN_CLOUD_KEYS = new Set([
+  'site-analytics.json',
+  'mv-view-counter.json',
+  'translation-cache.json',
+  'client-errors.json',
+  'admin-audit-log.json',
+]);
+let systemBucketReady = false;
+let supabaseDownUntilMs = 0;
+let supabaseQuotaRestrictedUntilMs = 0;
+let supabaseQuotaLastLoggedUntilMs = 0;
+
+function isSupabaseCooldownActive(): boolean {
+  return Date.now() < Math.max(supabaseDownUntilMs, supabaseQuotaRestrictedUntilMs);
+}
+
+function isSupabaseQuotaOrRestrictionError(message?: unknown, statusCode?: unknown): boolean {
+  const msg = String(message || '');
+  const status = String(statusCode || '');
+  if (status === '402') return true;
+  return /exceed_.*quota|exceed_cached_egress|project is restricted|service for this project is restricted|upgrade their plan|spend caps|payment required|egress.*quota|quota.*exceeded/i.test(
+    msg
+  );
+}
+
+function tripSupabaseQuotaCooldown(context?: string): void {
+  const now = Date.now();
+  supabaseQuotaRestrictedUntilMs = Math.max(
+    supabaseQuotaRestrictedUntilMs,
+    now + SUPABASE_QUOTA_COOLDOWN_MS
+  );
+  supabaseDownUntilMs = Math.max(supabaseDownUntilMs, supabaseQuotaRestrictedUntilMs);
+  if (now >= supabaseQuotaLastLoggedUntilMs) {
+    supabaseQuotaLastLoggedUntilMs = supabaseQuotaRestrictedUntilMs;
+    console.info(
+      `[Supabase] Cloud sync paused for 30m (quota/egress restriction on ${context || 'storage'}); using durable local JSON storage.`
+    );
+  }
+}
+
 function createServerSupabaseClient(options?: { accessToken?: string; forceAnon?: boolean }) {
   const { url, serverKey, anonKey, usesServiceRole } = getSupabaseConfig();
   const keyToUse = options?.forceAnon ? anonKey || serverKey : serverKey;
@@ -505,7 +572,23 @@ function createServerSupabaseClient(options?: { accessToken?: string; forceAnon?
     } else if (isNewKey && headers.get('Authorization') === `Bearer ${keyToUse}`) {
       headers.delete('Authorization');
     }
-    return fetch(input, { ...init, headers });
+    const response = await fetch(input, { ...init, headers });
+    if (
+      !response.ok &&
+      response.status !== 404 &&
+      !options?.accessToken &&
+      (response.headers.get('content-type') || '').includes('json')
+    ) {
+      try {
+        const preview = await response.clone().text();
+        if (isSupabaseQuotaOrRestrictionError(preview, response.status)) {
+          tripSupabaseQuotaCooldown('api');
+        }
+      } catch {
+        // Ignore clone/read failure
+      }
+    }
+    return response;
   };
 
   try {
@@ -1108,15 +1191,6 @@ function clearMemberSessionCookie(req: Request, res: Response): void {
   res.setHeader('Set-Cookie', parts.join('; '));
 }
 
-const SYSTEM_CLOUD_BUCKET = 'pfd-system';
-const CLOUD_CACHE_TTL_MS = 120_000;
-const CLOUD_STALE_TTL_MS = 3_600_000;
-const SSR_CACHE_TTL_MS = 1_800_000;
-const MAX_SSR_CACHE_ENTRIES = 250;
-const MAX_SSE_CLIENTS = 40;
-const SUPABASE_DOWN_COOLDOWN_MS = 60_000;
-let systemBucketReady = false;
-let supabaseDownUntilMs = 0;
 const cloudJsonCache = new Map<string, { data: unknown; fetchedAt: number }>();
 const inFlightCloudReads = new Map<string, Promise<unknown>>();
 const inFlightCloudBgRefresh = new Set<string>();
@@ -1297,6 +1371,12 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
         isVisible: true,
         hasMegaMenu: false,
       });
+    } else {
+      for (const m of filteredMenus) {
+        if (m.id === 'nav-extension' || m.href === '/extension') {
+          m.isVisible = true;
+        }
+      }
     }
     const hasLittleGalaxyNav = filteredMenus.some(
       (m) => m.id === 'nav-little-galaxy' || m.href === '/little-galaxy'
@@ -1324,15 +1404,16 @@ function migrateLegacyCmsState(state: Record<string, unknown>): Record<string, u
           lnk.id !== 'mm-all-social-update' &&
           lnk.href !== '/social-update' &&
           lnk.id !== 'mm-ext-fansub' &&
-          lnk.href !== '/extension/fansub'
+          lnk.href !== '/extension/fansub' &&
+          !(col.id === 'col-works' && (lnk.id === 'mm-w-fansub' || lnk.href === '/fansub'))
       );
-      if (col.id === 'col-works') {
+      if (col.id === 'col-prize') {
         const hasFansubLink = filteredLinks.some(
-          (lnk) => lnk.id === 'mm-w-fansub' || lnk.href === '/fansub'
+          (lnk) => lnk.id === 'mm-p-fansub' || lnk.href === '/fansub'
         );
         if (!hasFansubLink) {
           filteredLinks.push({
-            id: 'mm-w-fansub',
+            id: 'mm-p-fansub',
             label: 'FANSUB',
             href: '/fansub',
             isVisible: true,
@@ -1429,6 +1510,8 @@ function hasMeaningfulJsonData(val: unknown): boolean {
 
 const bgCloudSyncPendingData = new Map<string, { filePath: string; data: unknown }>();
 const bgCloudSyncInFlight = new Map<string, Promise<void>>();
+const bgCloudLastSyncAt = new Map<string, number>();
+const bgCloudThrottleTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
 function serializeJsonForCloud(cloudKey: string, data: unknown): Buffer {
   const compact =
@@ -1442,6 +1525,9 @@ async function uploadJsonToSupabaseStorage(
   cloudKey: string,
   data: unknown
 ): Promise<boolean> {
+  if (isSupabaseCooldownActive()) {
+    return false;
+  }
   const sbConfig = getSupabaseConfig();
   if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) {
     return false;
@@ -1452,11 +1538,14 @@ async function uploadJsonToSupabaseStorage(
   const buf = serializeJsonForCloud(cloudKey, data);
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      await withTimeout(
+      const bucketOk = await withTimeout(
         ensureSystemCloudBucket(sb),
         4500,
         `Supabase bucket timeout (${cloudKey})`
       );
+      if (!bucketOk) {
+        return false;
+      }
       const res = await withTimeout(
         sb.storage
           .from(SYSTEM_CLOUD_BUCKET)
@@ -1466,10 +1555,20 @@ async function uploadJsonToSupabaseStorage(
       );
       if (!res.error) {
         supabaseDownUntilMs = 0;
+        supabaseQuotaRestrictedUntilMs = 0;
+        bgCloudLastSyncAt.set(cloudKey, Date.now());
         return true;
       }
-      const isTransient = /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]/i.test(
-        res.error.message || ''
+      const errMsg = res.error.message || '';
+      const errStatus =
+        (res.error as { statusCode?: unknown; status?: unknown }).statusCode ??
+        (res.error as { status?: unknown }).status;
+      if (isSupabaseQuotaOrRestrictionError(errMsg, errStatus)) {
+        tripSupabaseQuotaCooldown(cloudKey);
+        return false;
+      }
+      const isTransient = /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]|429/i.test(
+        errMsg
       );
       if (isTransient && attempt === 0) {
         await new Promise((resolve) => setTimeout(resolve, 350));
@@ -1478,9 +1577,14 @@ async function uploadJsonToSupabaseStorage(
       if (isTransient) {
         supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
       }
-      console.warn(`Supabase cloud sync error (${cloudKey}):`, res.error.message);
+      console.warn(`Supabase cloud sync error (${cloudKey}):`, errMsg);
       return false;
     } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err || '');
+      if (isSupabaseQuotaOrRestrictionError(errMsg)) {
+        tripSupabaseQuotaCooldown(cloudKey);
+        return false;
+      }
       if (attempt === 0) {
         await new Promise((resolve) => setTimeout(resolve, 350));
         continue;
@@ -1496,13 +1600,16 @@ async function uploadJsonToSupabaseStorage(
   return false;
 }
 
-function scheduleBackgroundCloudSync(cloudKey: string, filePath: string, data: unknown): void {
-  bgCloudSyncPendingData.set(cloudKey, { filePath, data });
-  if (bgCloudSyncInFlight.has(cloudKey)) return;
+function startBackgroundCloudSyncRunner(cloudKey: string): void {
+  if (bgCloudSyncInFlight.has(cloudKey) || isSupabaseCooldownActive()) return;
 
   const runner = (async () => {
     try {
       while (bgCloudSyncPendingData.has(cloudKey)) {
+        if (isSupabaseCooldownActive()) {
+          bgCloudSyncPendingData.delete(cloudKey);
+          break;
+        }
         const latest = bgCloudSyncPendingData.get(cloudKey);
         bgCloudSyncPendingData.delete(cloudKey);
         if (!latest) break;
@@ -1510,7 +1617,7 @@ function scheduleBackgroundCloudSync(cloudKey: string, filePath: string, data: u
       }
     } finally {
       bgCloudSyncInFlight.delete(cloudKey);
-      if (bgCloudSyncPendingData.has(cloudKey)) {
+      if (bgCloudSyncPendingData.has(cloudKey) && !isSupabaseCooldownActive()) {
         const next = bgCloudSyncPendingData.get(cloudKey);
         if (next) {
           scheduleBackgroundCloudSync(cloudKey, next.filePath, next.data);
@@ -1521,11 +1628,49 @@ function scheduleBackgroundCloudSync(cloudKey: string, filePath: string, data: u
   bgCloudSyncInFlight.set(cloudKey, runner);
 }
 
+function scheduleBackgroundCloudSync(cloudKey: string, filePath: string, data: unknown): void {
+  if (isSupabaseCooldownActive()) {
+    bgCloudSyncPendingData.delete(cloudKey);
+    return;
+  }
+  bgCloudSyncPendingData.set(cloudKey, { filePath, data });
+  if (bgCloudSyncInFlight.has(cloudKey)) return;
+
+  if (HIGH_CHURN_CLOUD_KEYS.has(cloudKey)) {
+    const lastSync = bgCloudLastSyncAt.get(cloudKey) ?? 0;
+    const elapsed = Date.now() - lastSync;
+    if (elapsed < HIGH_CHURN_CLOUD_SYNC_MIN_INTERVAL_MS) {
+      if (!bgCloudThrottleTimers.has(cloudKey)) {
+        const waitMs = Math.max(1000, HIGH_CHURN_CLOUD_SYNC_MIN_INTERVAL_MS - elapsed);
+        const timer = setTimeout(() => {
+          bgCloudThrottleTimers.delete(cloudKey);
+          if (!isSupabaseCooldownActive() && bgCloudSyncPendingData.has(cloudKey)) {
+            startBackgroundCloudSyncRunner(cloudKey);
+          }
+        }, waitMs);
+        timer.unref();
+        bgCloudThrottleTimers.set(cloudKey, timer);
+      }
+      return;
+    }
+  }
+
+  startBackgroundCloudSyncRunner(cloudKey);
+}
+
 async function flushPendingBackgroundCloudSyncs(maxWaitMs = 4000): Promise<void> {
+  for (const timer of bgCloudThrottleTimers.values()) {
+    clearTimeout(timer);
+  }
+  bgCloudThrottleTimers.clear();
+  if (isSupabaseCooldownActive()) {
+    bgCloudSyncPendingData.clear();
+    return;
+  }
   if (bgCloudSyncPendingData.size === 0 && bgCloudSyncInFlight.size === 0) return;
-  for (const [cloudKey, pending] of bgCloudSyncPendingData.entries()) {
+  for (const [cloudKey] of bgCloudSyncPendingData.entries()) {
     if (!bgCloudSyncInFlight.has(cloudKey)) {
-      scheduleBackgroundCloudSync(cloudKey, pending.filePath, pending.data);
+      startBackgroundCloudSyncRunner(cloudKey);
     }
   }
   const tasks = Array.from(bgCloudSyncInFlight.values());
@@ -1538,28 +1683,51 @@ async function flushPendingBackgroundCloudSyncs(maxWaitMs = 4000): Promise<void>
 
 async function ensureSystemCloudBucket(sb: NonNullable<ReturnType<typeof createServerSupabaseClient>>): Promise<boolean> {
   if (systemBucketReady) return true;
-  if (Date.now() < supabaseDownUntilMs) return false;
+  if (isSupabaseCooldownActive()) return false;
   try {
     const { data, error } = await withTimeout(
       sb.storage.getBucket(SYSTEM_CLOUD_BUCKET),
       4500,
       'Supabase getBucket timeout'
     );
-    if (error && /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(error.message || '')) {
-      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-      return false;
+    if (error) {
+      const errStatus =
+        (error as { statusCode?: unknown; status?: unknown }).statusCode ??
+        (error as { status?: unknown }).status;
+      if (isSupabaseQuotaOrRestrictionError(error.message, errStatus)) {
+        tripSupabaseQuotaCooldown('bucket');
+        return false;
+      }
+      if (/fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]|429/i.test(error.message || '')) {
+        supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+        return false;
+      }
     }
     if (!data) {
-      await withTimeout(
+      const created = await withTimeout(
         sb.storage.createBucket(SYSTEM_CLOUD_BUCKET, { public: false }),
         4500,
         'Supabase createBucket timeout'
       );
+      if (created.error) {
+        const createStatus =
+          (created.error as { statusCode?: unknown; status?: unknown }).statusCode ??
+          (created.error as { status?: unknown }).status;
+        if (isSupabaseQuotaOrRestrictionError(created.error.message, createStatus)) {
+          tripSupabaseQuotaCooldown('bucket');
+          return false;
+        }
+      }
     }
     systemBucketReady = true;
     return true;
-  } catch {
-    supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err || '');
+    if (isSupabaseQuotaOrRestrictionError(errMsg)) {
+      tripSupabaseQuotaCooldown('bucket');
+    } else {
+      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+    }
     return false;
   }
 }
@@ -1580,7 +1748,7 @@ async function fetchCloudJsonFromStorage<T>(
 ): Promise<T> {
   const cloudKey = path.basename(filePath);
   const sbConfig = getSupabaseConfig();
-  if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && Date.now() >= supabaseDownUntilMs) {
+  if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && !isSupabaseCooldownActive()) {
     const sb = createServerSupabaseClient();
     if (sb) {
       try {
@@ -1643,31 +1811,40 @@ async function fetchCloudJsonFromStorage<T>(
 
           const dlMsg = String(dl.error?.message || '');
           const dlStatus = String((dl.error as { statusCode?: unknown; status?: unknown } | null)?.statusCode || (dl.error as { status?: unknown } | null)?.status || '');
-          const isExplicitMissing = dlStatus === '404' || /not[\s_-]?found|no such object|404/i.test(dlMsg);
-          if (isExplicitMissing) {
-            const localData = await readLocalJsonFallback<T>(filePath, fallback);
-            if (hasMeaningfulJsonData(localData)) {
-              const buf = serializeJsonForCloud(cloudKey, localData);
-              void withTimeout(
-                sb.storage
-                  .from(SYSTEM_CLOUD_BUCKET)
-                  .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
-                5000,
-                'Supabase seed timeout'
-              ).catch(() => {});
+          if (dl.error && isSupabaseQuotaOrRestrictionError(dlMsg, dlStatus)) {
+            tripSupabaseQuotaCooldown(cloudKey);
+          } else {
+            const isExplicitMissing = dlStatus === '404' || /not[\s_-]?found|no such object|404/i.test(dlMsg);
+            if (isExplicitMissing) {
+              const localData = await readLocalJsonFallback<T>(filePath, fallback);
+              if (hasMeaningfulJsonData(localData) && !isSupabaseCooldownActive()) {
+                const buf = serializeJsonForCloud(cloudKey, localData);
+                void withTimeout(
+                  sb.storage
+                    .from(SYSTEM_CLOUD_BUCKET)
+                    .upload(cloudKey, buf, { contentType: 'application/json', upsert: true }),
+                  5000,
+                  'Supabase seed timeout'
+                ).catch(() => {});
+              }
+              cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
+              return localData;
             }
-            cloudJsonCache.set(cloudKey, { data: localData, fetchedAt: Date.now() });
-            return localData;
-          }
-          if (
-            dl.error &&
-            /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]|429/i.test(dlMsg)
-          ) {
-            supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+            if (
+              dl.error &&
+              /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT|50[0234]|429/i.test(dlMsg)
+            ) {
+              supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+            }
           }
         }
-      } catch {
-        supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+      } catch (err) {
+        const errMsg = err instanceof Error ? err.message : String(err || '');
+        if (isSupabaseQuotaOrRestrictionError(errMsg)) {
+          tripSupabaseQuotaCooldown(cloudKey);
+        } else {
+          supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
+        }
         const prev = cloudJsonCache.get(cloudKey);
         if (prev) {
           cloudJsonCache.set(cloudKey, { data: prev.data, fetchedAt: Date.now() });
@@ -1697,7 +1874,7 @@ async function readCloudBackedJson<T>(
   const cached = cloudJsonCache.get(cloudKey);
   if (!options?.bypassCache && cached) {
     const age = now - cached.fetchedAt;
-    if (age < CLOUD_CACHE_TTL_MS || now < supabaseDownUntilMs) {
+    if (age < CLOUD_CACHE_TTL_MS || isSupabaseCooldownActive()) {
       return cached.data as T;
     }
     if (!inFlightCloudBgRefresh.has(cloudKey)) {
@@ -1712,12 +1889,12 @@ async function readCloudBackedJson<T>(
   // On cold start, serve durable local JSON immediately (<1ms) if present and sync Supabase in background
   if (!options?.bypassCache && existsSync(filePath)) {
     const localData = await readLocalJsonFallback<T>(filePath, fallback);
-    if (hasMeaningfulJsonData(localData) || now < supabaseDownUntilMs) {
+    if (hasMeaningfulJsonData(localData) || isSupabaseCooldownActive()) {
       cloudJsonCache.set(cloudKey, {
         data: localData,
         fetchedAt: now - CLOUD_CACHE_TTL_MS - 1,
       });
-      if (now >= supabaseDownUntilMs && !inFlightCloudBgRefresh.has(cloudKey)) {
+      if (!isSupabaseCooldownActive() && !inFlightCloudBgRefresh.has(cloudKey)) {
         inFlightCloudBgRefresh.add(cloudKey);
         void fetchCloudJsonFromStorage<T>(filePath, fallback, { syncToLocal: true }).finally(() => {
           inFlightCloudBgRefresh.delete(cloudKey);
@@ -1798,14 +1975,14 @@ async function writeJsonAtomic(
 
       let cloudOk = true;
       const sbConfig = getSupabaseConfig();
-      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole) {
+      if (sbConfig.hasServerConfig && sbConfig.usesServiceRole && !isSupabaseCooldownActive()) {
         if (options?.backgroundCloudSync) {
           scheduleBackgroundCloudSync(cloudKey, filePath, data);
-        } else if (Date.now() >= supabaseDownUntilMs) {
-          cloudOk = await uploadJsonToSupabaseStorage(cloudKey, data);
         } else {
-          cloudOk = false;
+          cloudOk = await uploadJsonToSupabaseStorage(cloudKey, data);
         }
+      } else {
+        cloudOk = false;
       }
 
       if (cloudKey === 'cms-state.json') {
@@ -2418,6 +2595,7 @@ async function startServer() {
   const diceChartFile = path.resolve(dataDir, 'dice-chart.json');
   const mvCounterFile = path.resolve(dataDir, 'mv-view-counter.json');
   const fansubFile = path.resolve(dataDir, 'fansub-videos.json');
+  const r2RegistryFile = path.resolve(dataDir, 'r2-media-registry.json');
 
   interface StoredAdminAuditEntry {
     id: string;
@@ -2600,10 +2778,29 @@ async function startServer() {
 
   const requireMemberSession = createRequireMemberSession(fanMembersFile);
 
-  // Helper to mirror uploaded media durably to /data/uploads AND Supabase Storage when available
-  const persistUploadedMedia = async (relSubPath: string, buffer: Buffer, mimeType: string) => {
-    const publicTarget = path.resolve(uploadsDir, relSubPath);
-    const dataTarget = path.resolve(dataUploadsDir, relSubPath);
+  // Persist uploaded media to Cloudflare R2 (primary CDN) + local /uploads & /data/uploads backup
+  const persistUploadedMedia = async (
+    relSubPath: string,
+    buffer: Buffer,
+    mimeType: string,
+    options?: {
+      category?: 'admin' | 'fan-gallery' | 'fan-avatar' | 'fansub' | 'migrated';
+      uploadedBy?: string | null;
+    }
+  ): Promise<{
+    url: string;
+    objectKey: string;
+    publicUrl: string | null;
+    storage: 'r2' | 'local';
+  }> => {
+    const cleanRel = relSubPath.replace(/\\/g, '/').replace(/^\/+/, '');
+    const safeKey = normalizeSafeR2ObjectKey(cleanRel);
+    if (!safeKey) {
+      throw new Error('Invalid media path');
+    }
+
+    const publicTarget = path.resolve(uploadsDir, safeKey);
+    const dataTarget = path.resolve(dataUploadsDir, safeKey);
     if (!publicTarget.startsWith(uploadsDir + path.sep) || !dataTarget.startsWith(dataUploadsDir + path.sep)) {
       throw new Error('Invalid media path');
     }
@@ -2612,115 +2809,137 @@ async function startServer() {
     await fs.writeFile(publicTarget, buffer);
     await fs.writeFile(dataTarget, buffer);
 
-    // Best-effort durable cloud backup to Supabase Storage bucket `pfd-media` if service role is present
-    try {
-      const sbConfig = getSupabaseConfig();
-      if (
-        sbConfig.hasServerConfig &&
-        sbConfig.usesServiceRole &&
-        Date.now() >= supabaseDownUntilMs
-      ) {
-        const sb = createServerSupabaseClient();
-        if (sb) {
-          const storagePath = relSubPath.replace(/\\/g, '/');
-          const uploadAttempt = await withTimeout(
-            sb.storage
-              .from('pfd-media')
-              .upload(storagePath, buffer, { contentType: mimeType, upsert: true }),
-            5000,
-            `Supabase media upload timeout (${storagePath})`
-          );
-          if (uploadAttempt.error && /not found|does not exist/i.test(uploadAttempt.error.message)) {
-            await withTimeout(
-              sb.storage.createBucket('pfd-media', { public: true }),
-              3000,
-              'Supabase media bucket create timeout'
-            );
-            await withTimeout(
-              sb.storage
-                .from('pfd-media')
-                .upload(storagePath, buffer, { contentType: mimeType, upsert: true }),
-              5000,
-              `Supabase media retry timeout (${storagePath})`
-            );
-          }
-        }
+    const r2Cfg = getR2Config();
+    if (r2Cfg.configured) {
+      const r2Result = await uploadBufferToR2({
+        objectKey: safeKey,
+        buffer,
+        contentType: mimeType,
+      });
+      if (r2Result.ok) {
+        await recordMediaAssetMetadata({
+          registryFile: r2RegistryFile,
+          supabaseClient: createServerSupabaseClient(),
+          objectKey: safeKey,
+          publicUrl: r2Result.publicUrl,
+          mimeType,
+          sizeBytes: buffer.length,
+          category: options?.category || 'admin',
+          uploadedBy: options?.uploadedBy || null,
+          source: 'r2',
+        });
+        return {
+          url: r2Result.publicUrl,
+          objectKey: safeKey,
+          publicUrl: r2Result.publicUrl,
+          storage: 'r2',
+        };
       }
-    } catch {
-      supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-      // Local /data/uploads + /public/uploads stay authoritative even if Supabase Storage isn't enabled
     }
+
+    const localUrl = `/uploads/${safeKey}`;
+    await recordMediaAssetMetadata({
+      registryFile: r2RegistryFile,
+      supabaseClient: createServerSupabaseClient(),
+      objectKey: safeKey,
+      publicUrl: localUrl,
+      mimeType,
+      sizeBytes: buffer.length,
+      category: options?.category || 'admin',
+      uploadedBy: options?.uploadedBy || null,
+      source: 'local-fallback',
+    });
+    return {
+      url: localUrl,
+      objectKey: safeKey,
+      publicUrl: null,
+      storage: 'local',
+    };
   };
 
-  const missingSupabaseMediaCache = new Map<string, number>();
-  const inFlightSupabaseMediaDownloads = new Map<string, Promise<string | null>>();
-  const downloadSupabaseMediaDedup = async (rel: string): Promise<string | null> => {
-    const now = Date.now();
-    const missingUntil = missingSupabaseMediaCache.get(rel);
-    if (missingUntil && now < missingUntil) return null;
-    if (missingUntil) missingSupabaseMediaCache.delete(rel);
+  const missingR2MediaCache = new Map<string, number>();
+  const inFlightR2MediaDownloads = new Map<string, Promise<string | null>>();
+  const downloadR2MediaDedup = async (rel: string): Promise<string | null> => {
+    const safeKey = normalizeSafeR2ObjectKey(rel);
+    if (!safeKey) return null;
 
-    const existingJob = inFlightSupabaseMediaDownloads.get(rel);
+    const now = Date.now();
+    const missingUntil = missingR2MediaCache.get(safeKey);
+    if (missingUntil && now < missingUntil) return null;
+    if (missingUntil) missingR2MediaCache.delete(safeKey);
+
+    const existingJob = inFlightR2MediaDownloads.get(safeKey);
     if (existingJob) return existingJob;
 
-    const sbConfig = getSupabaseConfig();
-    if (
-      !sbConfig.hasServerConfig ||
-      !sbConfig.usesServiceRole ||
-      now < supabaseDownUntilMs
-    ) {
+    if (!getR2Config().configured) {
       return null;
     }
 
     const job = (async (): Promise<string | null> => {
       try {
-        const sb = createServerSupabaseClient();
-        if (!sb) return null;
-        const dl = await withTimeout(
-          sb.storage.from('pfd-media').download(rel),
-          1800,
-          `Supabase media timeout (${rel})`
+        const downloaded = await withTimeout(
+          downloadR2ObjectBuffer(safeKey),
+          4000,
+          `R2 media download timeout (${safeKey})`
         );
-        if (!dl.error && dl.data) {
-          const buf = Buffer.from(await dl.data.arrayBuffer());
-          const targetPublic = path.resolve(uploadsDir, rel);
-          const targetData = path.resolve(dataUploadsDir, rel);
+        if (downloaded && downloaded.buffer.length > 0) {
+          const targetPublic = path.resolve(uploadsDir, safeKey);
+          const targetData = path.resolve(dataUploadsDir, safeKey);
           let savedPath: string | null = null;
           if (targetPublic.startsWith(uploadsDir + path.sep)) {
             await fs.mkdir(path.dirname(targetPublic), { recursive: true });
-            await fs.writeFile(targetPublic, buf);
+            await fs.writeFile(targetPublic, downloaded.buffer);
             savedPath = targetPublic;
           }
           if (targetData.startsWith(dataUploadsDir + path.sep)) {
             await fs.mkdir(path.dirname(targetData), { recursive: true });
-            await fs.writeFile(targetData, buf);
+            await fs.writeFile(targetData, downloaded.buffer);
             if (!savedPath) savedPath = targetData;
           }
           return savedPath;
         }
-        if (
-          dl.error &&
-          /fetch|timeout|network|ECONN|ENOTFOUND|ETIMEDOUT/i.test(dl.error.message || '')
-        ) {
-          supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
-        } else {
-          if (missingSupabaseMediaCache.size >= 1000) {
-            const oldestKey = missingSupabaseMediaCache.keys().next().value;
-            if (oldestKey) missingSupabaseMediaCache.delete(oldestKey);
-          }
-          missingSupabaseMediaCache.set(rel, Date.now() + 600_000);
+        if (missingR2MediaCache.size >= 1000) {
+          const oldestKey = missingR2MediaCache.keys().next().value;
+          if (oldestKey) missingR2MediaCache.delete(oldestKey);
         }
+        missingR2MediaCache.set(safeKey, Date.now() + 300_000);
         return null;
       } catch {
-        supabaseDownUntilMs = Date.now() + SUPABASE_DOWN_COOLDOWN_MS;
         return null;
       } finally {
-        inFlightSupabaseMediaDownloads.delete(rel);
+        inFlightR2MediaDownloads.delete(safeKey);
       }
     })();
 
-    inFlightSupabaseMediaDownloads.set(rel, job);
+    inFlightR2MediaDownloads.set(safeKey, job);
     return job;
+  };
+
+  const deleteManagedMediaUrls = async (urls: Iterable<string>): Promise<void> => {
+    const sb = createServerSupabaseClient();
+    const r2Configured = getR2Config().configured;
+    for (const rawUrl of urls) {
+      const objectKey = extractR2ObjectKeyFromUrl(rawUrl);
+      if (!objectKey) continue;
+      const unlinkTasks: Promise<unknown>[] = [];
+      for (const baseDir of [uploadsDir, dataUploadsDir]) {
+        const candidate = path.resolve(baseDir, objectKey);
+        if (candidate.startsWith(baseDir + path.sep)) {
+          unlinkTasks.push(fs.unlink(candidate).catch(() => {}));
+        }
+      }
+      if (r2Configured) {
+        unlinkTasks.push(deleteR2Object(objectKey).catch(() => {}));
+      }
+      unlinkTasks.push(
+        removeMediaAssetMetadata({
+          registryFile: r2RegistryFile,
+          supabaseClient: sb,
+          objectKey,
+        }).catch(() => {})
+      );
+      await Promise.allSettled(unlinkTasks);
+    }
   };
 
   app.use(express.json({ limit: '15mb' }));
@@ -2751,7 +2970,7 @@ async function startServer() {
       },
     })
   );
-  // Fallback lookup if file matches an existing bundled aistudio asset or was persisted in Supabase Storage
+  // Fallback lookup if file matches Cloudflare R2 object storage or a bundled aistudio asset
   app.use('/uploads', async (req: Request, res: Response) => {
     const rel = req.path.replace(/^\/+/, '').replace(/\\/g, '/');
     if (!rel || rel.includes('..')) {
@@ -2759,7 +2978,7 @@ async function startServer() {
       return;
     }
 
-    const savedFilePath = await downloadSupabaseMediaDedup(rel);
+    const savedFilePath = await downloadR2MediaDedup(rel);
     if (savedFilePath && !res.headersSent && !res.writableEnded) {
       safeSetHeader(res, 'Cache-Control', 'public, max-age=604800, stale-while-revalidate=2592000');
       safeSetHeader(res, 'Accept-Ranges', 'bytes');
@@ -2867,15 +3086,25 @@ async function startServer() {
   const ensureMediaOptCache = async (
     cleanSrc: string,
     sourcePath: string,
-    bucketW: number
-  ): Promise<{ cacheKey: string; cacheFile: string; etag: string } | null> => {
+    bucketW: number,
+    targetFormat: 'avif' | 'webp' = 'webp'
+  ): Promise<{
+    cacheKey: string;
+    cacheFile: string;
+    etag: string;
+    contentType: 'image/avif' | 'image/webp';
+  } | null> => {
     const stat = await fs.stat(sourcePath);
-    const cacheKey = crypto
-      .createHash('sha1')
-      .update(`${cleanSrc}:${Math.round(stat.mtimeMs)}:${bucketW}`)
-      .digest('hex');
-    const cacheFile = path.resolve(mediaCacheDir, `${cacheKey}.webp`);
-    const etag = `"opt-${cacheKey}"`;
+    let actualFormat: 'avif' | 'webp' = targetFormat;
+    const makeCacheKey = (fmt: 'avif' | 'webp') =>
+      crypto
+        .createHash('sha1')
+        .update(`${cleanSrc}:${Math.round(stat.mtimeMs)}:${bucketW}:${fmt}`)
+        .digest('hex');
+
+    let cacheKey = makeCacheKey(actualFormat);
+    let cacheFile = path.resolve(mediaCacheDir, `${cacheKey}.${actualFormat}`);
+    let etag = `"opt-${cacheKey}"`;
 
     if (!existsSync(cacheFile)) {
       let job = inFlightMediaOpt.get(cacheKey);
@@ -2883,28 +3112,39 @@ async function startServer() {
         job = (async () => {
           const acquired = await acquireMediaOptSlot(5000);
           if (!acquired) return null;
-          const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp.webp`;
+          const tmpFile = `${cacheFile}.${process.pid}.${Date.now()}.tmp.${actualFormat}`;
           try {
             if (!existsSync(cacheFile)) {
               const sharpFn = await getSharpFactory();
               let convertedWithSharp = false;
               if (sharpFn) {
                 try {
-                  await withTimeout(
-                    sharpFn(sourcePath)
-                      .rotate()
-                      .resize({ width: bucketW, withoutEnlargement: true })
-                      .webp({ quality: 80, effort: 2 })
-                      .toFile(tmpFile),
-                    8000,
-                    'Sharp optimization timeout'
-                  );
+                  const pipeline = sharpFn(sourcePath)
+                    .rotate()
+                    .resize({ width: bucketW, withoutEnlargement: true });
+                  if (actualFormat === 'avif') {
+                    await withTimeout(
+                      pipeline.avif({ quality: 55, effort: 2 }).toFile(tmpFile),
+                      10000,
+                      'Sharp AVIF optimization timeout'
+                    );
+                  } else {
+                    await withTimeout(
+                      pipeline.webp({ quality: 80, effort: 2 }).toFile(tmpFile),
+                      8000,
+                      'Sharp optimization timeout'
+                    );
+                  }
                   convertedWithSharp = true;
                 } catch {
                   convertedWithSharp = false;
+                  await fs.unlink(tmpFile).catch(() => {});
                 }
               }
               if (!convertedWithSharp) {
+                if (actualFormat === 'avif') {
+                  return null;
+                }
                 await execFileAsync(
                   'convert',
                   [
@@ -2935,10 +3175,25 @@ async function startServer() {
         })();
         inFlightMediaOpt.set(cacheKey, job);
       }
-      await job;
+      const produced = await job;
+      if (!produced && actualFormat === 'avif') {
+        return ensureMediaOptCache(cleanSrc, sourcePath, bucketW, 'webp');
+      }
     }
 
-    return existsSync(cacheFile) ? { cacheKey, cacheFile, etag } : null;
+    if (!existsSync(cacheFile)) {
+      if (actualFormat === 'avif') {
+        return ensureMediaOptCache(cleanSrc, sourcePath, bucketW, 'webp');
+      }
+      return null;
+    }
+
+    return {
+      cacheKey,
+      cacheFile,
+      etag,
+      contentType: actualFormat === 'avif' ? 'image/avif' : 'image/webp',
+    };
   };
 
   // Gentle delayed background warm-up ONLY for tiny essential brand marks & 160px avatars (never blocks boot)
@@ -2965,7 +3220,7 @@ async function startServer() {
       const absPath = path.resolve(aistudioAssetsDir, item.file);
       if (absPath.startsWith(aistudioAssetsDir + path.sep) && existsSync(absPath)) {
         try {
-          const resCache = await ensureMediaOptCache(cleanSrc, absPath, item.width);
+          const resCache = await ensureMediaOptCache(cleanSrc, absPath, item.width, 'webp');
           if (resCache && mediaOptRamBytes < MEDIA_OPT_RAM_MAX_BYTES * 0.45) {
             const buf = await fs.readFile(resCache.cacheFile).catch(() => null);
             if (buf) setMediaOptRamCache(resCache.cacheKey, buf, resCache.etag);
@@ -2989,14 +3244,24 @@ async function startServer() {
     }
     const cleanSrc = rawSrc.split('?')[0].split('#')[0];
     const bucketW = snapMediaWidth(req.query.w);
+    const acceptHeader = String(req.headers.accept || '').toLowerCase();
+    const rawFmt = typeof req.query.fmt === 'string' ? req.query.fmt.trim().toLowerCase() : '';
+    const targetFormat: 'avif' | 'webp' =
+      rawFmt === 'webp'
+        ? 'webp'
+        : rawFmt === 'avif' || acceptHeader.includes('image/avif')
+          ? 'avif'
+          : 'webp';
 
     let candidatePaths: string[] = [];
+    let r2ObjectKey: string | null = null;
     if (cleanSrc.startsWith('/assets/aistudio/')) {
       const rel = cleanSrc.slice('/assets/aistudio/'.length);
       const resolved = path.resolve(aistudioAssetsDir, rel);
       if (resolved.startsWith(aistudioAssetsDir + path.sep)) candidatePaths = [resolved];
     } else if (cleanSrc.startsWith('/uploads/')) {
       const rel = cleanSrc.slice('/uploads/'.length);
+      r2ObjectKey = normalizeSafeR2ObjectKey(rel);
       const r1 = path.resolve(uploadsDir, rel);
       const r2 = path.resolve(dataUploadsDir, rel);
       if (r1.startsWith(uploadsDir + path.sep)) candidatePaths.push(r1);
@@ -3005,24 +3270,29 @@ async function startServer() {
       const rel = cleanSrc.slice('/src/assets/images/'.length);
       const resolved = path.resolve(srcAssetsImagesDir, rel);
       if (resolved.startsWith(srcAssetsImagesDir + path.sep)) candidatePaths = [resolved];
+    } else {
+      r2ObjectKey = extractR2ObjectKeyFromUrl(cleanSrc);
+      if (r2ObjectKey) {
+        const r1 = path.resolve(uploadsDir, r2ObjectKey);
+        const r2 = path.resolve(dataUploadsDir, r2ObjectKey);
+        if (r1.startsWith(uploadsDir + path.sep)) candidatePaths.push(r1);
+        if (r2.startsWith(dataUploadsDir + path.sep)) candidatePaths.push(r2);
+      }
     }
 
     let sourcePath = candidatePaths.find((p) => existsSync(p));
-    if (!sourcePath && cleanSrc.startsWith('/uploads/')) {
-      const rel = cleanSrc.slice('/uploads/'.length).replace(/\\/g, '/');
-      if (rel && !rel.includes('..')) {
-        const downloaded = await downloadSupabaseMediaDedup(rel);
-        if (downloaded) {
-          sourcePath = downloaded;
-        }
-        if (!sourcePath) {
-          for (const rule of ORPHAN_UPLOAD_FALLBACK_ASSETS) {
-            if (rule.match.test(rel)) {
-              const assetPath = path.resolve(aistudioAssetsDir, rule.target);
-              if (assetPath.startsWith(aistudioAssetsDir + path.sep) && existsSync(assetPath)) {
-                sourcePath = assetPath;
-                break;
-              }
+    if (!sourcePath && r2ObjectKey) {
+      const downloaded = await downloadR2MediaDedup(r2ObjectKey);
+      if (downloaded) {
+        sourcePath = downloaded;
+      }
+      if (!sourcePath) {
+        for (const rule of ORPHAN_UPLOAD_FALLBACK_ASSETS) {
+          if (rule.match.test(r2ObjectKey)) {
+            const assetPath = path.resolve(aistudioAssetsDir, rule.target);
+            if (assetPath.startsWith(aistudioAssetsDir + path.sep) && existsSync(assetPath)) {
+              sourcePath = assetPath;
+              break;
             }
           }
         }
@@ -3034,18 +3304,18 @@ async function startServer() {
     }
 
     const ext = path.extname(sourcePath).toLowerCase();
-    if (!['.png', '.jpg', '.jpeg', '.webp'].includes(ext)) {
+    if (!['.png', '.jpg', '.jpeg', '.webp', '.avif'].includes(ext)) {
       safeSetHeader(res, 'Cache-Control', 'public, max-age=2592000, stale-while-revalidate=604800');
       res.sendFile(sourcePath);
       return;
     }
 
     try {
-      const optEntry = await ensureMediaOptCache(cleanSrc, sourcePath, bucketW);
+      const optEntry = await ensureMediaOptCache(cleanSrc, sourcePath, bucketW, targetFormat);
       if (optEntry) {
-        const { cacheKey, cacheFile, etag } = optEntry;
+        const { cacheKey, cacheFile, etag, contentType } = optEntry;
         safeSetHeader(res, 'Cache-Control', 'public, max-age=31536000, immutable');
-        safeSetHeader(res, 'Vary', 'Accept-Encoding');
+        safeSetHeader(res, 'Vary', 'Accept, Accept-Encoding');
         safeSetHeader(res, 'ETag', etag);
 
         if (
@@ -3064,7 +3334,7 @@ async function startServer() {
         if (ramHit) {
           mediaOptRamCache.delete(cacheKey);
           mediaOptRamCache.set(cacheKey, ramHit);
-          res.type('image/webp').send(ramHit.buf);
+          res.type(contentType).send(ramHit.buf);
           return;
         }
 
@@ -3073,11 +3343,11 @@ async function startServer() {
           const buf = await fs.readFile(cacheFile).catch(() => null);
           if (buf) {
             setMediaOptRamCache(cacheKey, buf, etag);
-            res.type('image/webp').send(buf);
+            res.type(contentType).send(buf);
             return;
           }
         }
-        res.type('image/webp');
+        res.type(contentType);
         res.sendFile(cacheFile);
         return;
       }
@@ -3092,11 +3362,13 @@ async function startServer() {
   // Server health check for Render / Hostinger uptime monitors
   app.get('/api/health', (_req: Request, res: Response) => {
     const sbConfig = getSupabaseConfig();
+    const r2Cfg = getR2Config();
     res.json({
       ok: true,
       timestamp: Date.now(),
       uptimeSec: Math.round(process.uptime()),
       cloudSyncConfigured: sbConfig.hasServerConfig && sbConfig.usesServiceRole,
+      r2StorageConfigured: r2Cfg.configured,
       relayConfigured: Boolean(
         (process.env.REMOTE_CMS_SYNC_URL || '').trim() && (process.env.CMS_SYNC_SECRET || '').trim()
       ),
@@ -4643,15 +4915,12 @@ async function startServer() {
     }
   });
 
-  // Helper to remove old locally uploaded fan avatar safely
+  // Helper to remove old uploaded fan avatar safely (R2 + local disk + metadata)
   const removeOldLocalAvatarFile = async (oldUrl?: string) => {
-    if (!oldUrl || !oldUrl.startsWith('/uploads/fan-avatars/')) return;
-    const filename = oldUrl.slice('/uploads/fan-avatars/'.length);
-    if (!filename || filename.includes('..') || filename.includes('/')) return;
-    await Promise.allSettled([
-      fs.unlink(path.resolve(fanAvatarsDir, filename)),
-      fs.unlink(path.resolve(dataFanAvatarsDir, filename)),
-    ]);
+    if (!oldUrl) return;
+    const objectKey = extractR2ObjectKeyFromUrl(oldUrl);
+    if (!objectKey || !objectKey.startsWith('fan-avatars/')) return;
+    await deleteManagedMediaUrls([oldUrl]);
   };
 
   const syncMemberAvatarInGallery = async (memberId: string, nextAvatarUrl?: string) => {
@@ -4804,9 +5073,14 @@ async function startServer() {
         }
 
         const filename = `avatar-${memberId.replace(/[^a-zA-Z0-9_-]/g, '')}-${now}-${suffix}.${finalExt}`;
-        await persistUploadedMedia(`fan-avatars/${filename}`, finalBuffer, finalMime);
+        const persistedAvatar = await persistUploadedMedia(
+          `fan-avatars/${filename}`,
+          finalBuffer,
+          finalMime,
+          { category: 'fan-avatar', uploadedBy: memberId }
+        );
 
-        const nextAvatarUrl = `/uploads/fan-avatars/${filename}`;
+        const nextAvatarUrl = persistedAvatar.url;
         const avatarSaveOutcome = await withFileLock(fanMembersFile, async () => {
           const members = await readFanMembersFile(fanMembersFile, { bypassCache: true });
           const currentMember = members.find((m) => m.id === memberId);
@@ -5034,18 +5308,13 @@ async function startServer() {
         return Array.from(urls);
       };
 
-      // Safely unlink uploaded media files if stored locally
-      for (const relImg of extractFanMediaUrls(match)) {
-        if (relImg.startsWith('/uploads/fan-gallery/')) {
-          const fileName = path.basename(relImg);
-          for (const dir of [fanUploadsDir, dataFanUploadsDir]) {
-            const candidate = path.resolve(dir, fileName);
-            if (candidate.startsWith(dir + path.sep)) {
-              await fs.unlink(candidate).catch(() => {});
-            }
-          }
-        }
-      }
+      // Safely delete uploaded media files from R2 + local disk + metadata registry
+      await deleteManagedMediaUrls(
+        extractFanMediaUrls(match).filter((relImg) => {
+          const key = extractR2ObjectKeyFromUrl(relImg);
+          return Boolean(key && key.startsWith('fan-gallery/'));
+        })
+      );
 
       res.json({ ok: true, deletedId: targetId, updatedAt: now });
     } catch {
@@ -5095,28 +5364,23 @@ async function startServer() {
         return owned;
       });
 
+      const urlsToDelete: string[] = [];
       for (const item of removedItems) {
-        const urls = new Set<string>();
-        if (typeof item.image === 'string') urls.add(item.image);
+        if (typeof item.image === 'string') urlsToDelete.push(item.image);
         if (Array.isArray(item.mediaItems)) {
           for (const entry of item.mediaItems) {
             if (entry && typeof entry === 'object' && typeof (entry as Record<string, unknown>).url === 'string') {
-              urls.add(String((entry as Record<string, unknown>).url));
-            }
-          }
-        }
-        for (const relImg of urls) {
-          if (relImg.startsWith('/uploads/fan-gallery/')) {
-            const fileName = path.basename(relImg);
-            for (const dir of [fanUploadsDir, dataFanUploadsDir]) {
-              const candidate = path.resolve(dir, fileName);
-              if (candidate.startsWith(dir + path.sep)) {
-                await fs.unlink(candidate).catch(() => {});
-              }
+              urlsToDelete.push(String((entry as Record<string, unknown>).url));
             }
           }
         }
       }
+      await deleteManagedMediaUrls(
+        urlsToDelete.filter((relImg) => {
+          const key = extractR2ObjectKeyFromUrl(relImg);
+          return Boolean(key && key.startsWith('fan-gallery/'));
+        })
+      );
 
       // Remove comments authored by deleted member or belonging to deleted member posts
       await withFileLock(galleryCommentsFile, async () => {
@@ -5724,16 +5988,20 @@ async function startServer() {
           mediaSpec.kind === 'video'
             ? await remuxMp4FastStart(req.body, mediaSpec.ext)
             : req.body;
-        await persistUploadedMedia(
+        const uploadMime = rawMime === 'image/jpg' ? 'image/jpeg' : rawMime;
+        const persisted = await persistUploadedMedia(
           `fan-gallery/${filename}`,
           finalBuffer,
-          rawMime === 'image/jpg' ? 'image/jpeg' : rawMime
+          uploadMime,
+          { category: 'fan-gallery', uploadedBy: memberId }
         );
 
         res.json({
-          url: `/uploads/fan-gallery/${filename}`,
+          url: persisted.url,
+          objectKey: persisted.objectKey,
+          storage: persisted.storage,
           mediaKind: mediaSpec.kind,
-          size: req.body.length,
+          size: finalBuffer.length,
           aiModerated: modCheck.aiModerated,
         });
       } catch {
@@ -5794,7 +6062,8 @@ async function startServer() {
       const normalizedMediaItems: Array<{ url: string; mediaKind: 'image' | 'video' }> = [];
       for (const url of candidateUrls) {
         if (!url || seenUrls.has(url)) continue;
-        if (!url.startsWith('/uploads/fan-gallery/') || url.includes('..')) {
+        const r2Key = extractR2ObjectKeyFromUrl(url);
+        if (!r2Key || !r2Key.startsWith('fan-gallery/')) {
           res.status(400).json({
             error: 'INVALID_MEDIA_URL',
             message: 'กรุณาอัปโหลดไฟล์รูปภาพหรือวิดีโอก่อนบันทึก',
@@ -5802,8 +6071,7 @@ async function startServer() {
           return;
         }
         seenUrls.add(url);
-        const lower = url.toLowerCase();
-        const isVid = lower.endsWith('.mp4') || lower.endsWith('.webm');
+        const isVid = /\.(mp4|webm|mov|m4v|ogv)(\?|#|$)/i.test(url);
         normalizedMediaItems.push({
           url,
           mediaKind: isVid ? 'video' : 'image',
@@ -6067,17 +6335,12 @@ async function startServer() {
 
       const { updatedCount, cloudSynced, now, currentMeta, removedUploadPaths, updatedKeys } = saveOutcome;
 
-      for (const relImg of removedUploadPaths) {
-        if (relImg.startsWith('/uploads/fan-gallery/')) {
-          const fileName = path.basename(relImg);
-          for (const dir of [fanUploadsDir, dataFanUploadsDir]) {
-            const candidate = path.resolve(dir, fileName);
-            if (candidate.startsWith(dir + path.sep)) {
-              await fs.unlink(candidate).catch(() => {});
-            }
-          }
-        }
-      }
+      await deleteManagedMediaUrls(
+        removedUploadPaths.filter((relImg) => {
+          const key = extractR2ObjectKeyFromUrl(relImg);
+          return Boolean(key && key.startsWith('fan-gallery/'));
+        })
+      );
 
       if (updatedCount > 0) {
         void appendAdminAuditLog({
@@ -6119,9 +6382,10 @@ async function startServer() {
       if (configStatusProbeCache && now - configStatusProbeCache.checkedAt < 20_000) {
         profilesAccessible = configStatusProbeCache.profilesAccessible;
         profilesErrorCode = configStatusProbeCache.profilesErrorCode;
-      } else if (now < supabaseDownUntilMs) {
+      } else if (isSupabaseCooldownActive()) {
         profilesAccessible = false;
-        profilesErrorCode = 'SUPABASE_COOLDOWN';
+        profilesErrorCode =
+          now < supabaseQuotaRestrictedUntilMs ? 'SUPABASE_QUOTA_RESTRICTED' : 'SUPABASE_COOLDOWN';
       } else {
         const probeClient = createServerSupabaseClient();
         if (probeClient) {
@@ -6132,7 +6396,12 @@ async function startServer() {
               'Profiles config probe timeout'
             );
             profilesAccessible = !error;
-            profilesErrorCode = error?.code || null;
+            if (error && isSupabaseQuotaOrRestrictionError(error.message, error.code)) {
+              tripSupabaseQuotaCooldown('config-status');
+              profilesErrorCode = 'SUPABASE_QUOTA_RESTRICTED';
+            } else {
+              profilesErrorCode = error?.code || null;
+            }
           } catch {
             profilesAccessible = false;
             profilesErrorCode = 'PROBE_TIMEOUT';
@@ -6173,40 +6442,283 @@ async function startServer() {
     });
   });
 
-  // List all uploaded media files so AdminMediaUploader preserves uploaded library across sessions
+  // List all uploaded media files from Cloudflare R2 + local backup so AdminMediaUploader preserves uploaded library across sessions
   app.get('/api/admin/uploads', requireAdminRole, async (_req: AuthenticatedRequest, res: Response) => {
     try {
-      const seen = new Set<string>();
-      const files: { url: string; label: string; type: 'image' | 'video'; mtimeMs: number }[] = [];
+      const r2Cfg = getR2Config();
+      const byKey = new Map<
+        string,
+        {
+          url: string;
+          key: string;
+          label: string;
+          type: 'image' | 'video' | 'audio';
+          size: number;
+          storage: 'r2' | 'local';
+          mtimeMs: number;
+        }
+      >();
+
+      if (r2Cfg.configured) {
+        const r2Items = await listR2MediaObjects({ maxKeys: 500 });
+        for (const item of r2Items) {
+          byKey.set(item.key, {
+            url: item.url,
+            key: item.key,
+            label: item.label,
+            type: item.type,
+            size: item.size,
+            storage: 'r2',
+            mtimeMs: item.lastModifiedMs,
+          });
+        }
+      }
+
       for (const dir of [dataUploadsDir, uploadsDir]) {
         const entries = await fs.readdir(dir, { withFileTypes: true }).catch(() => []);
         for (const ent of entries) {
           if (!ent.isFile()) continue;
-          const url = `/uploads/${ent.name}`;
-          if (seen.has(url)) continue;
-          seen.add(url);
+          const safeKey = normalizeSafeR2ObjectKey(ent.name);
+          if (!safeKey || byKey.has(safeKey)) continue;
           const stat = await fs.stat(path.join(dir, ent.name)).catch(() => null);
-          const lower = ent.name.toLowerCase();
-          const isVideo =
-            lower.endsWith('.mp4') ||
-            lower.endsWith('.webm') ||
-            lower.endsWith('.mov') ||
-            lower.endsWith('.m4v') ||
-            lower.endsWith('.ogv');
-          files.push({
-            url,
+          byKey.set(safeKey, {
+            url: r2Cfg.configured ? buildR2PublicUrl(safeKey) : `/uploads/${safeKey}`,
+            key: safeKey,
             label: ent.name.replace(/^\d+-/, ''),
-            type: isVideo ? 'video' : 'image',
+            type: detectMediaTypeFromKeyOrMime(safeKey),
+            size: stat?.size ?? 0,
+            storage: r2Cfg.configured ? 'r2' : 'local',
             mtimeMs: stat?.mtimeMs ?? 0,
           });
         }
       }
-      files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      res.json({ ok: true, files });
+
+      const files = Array.from(byKey.values()).sort((a, b) => b.mtimeMs - a.mtimeMs);
+      res.json({
+        ok: true,
+        r2Configured: r2Cfg.configured,
+        r2PublicUrl: r2Cfg.publicUrl,
+        files,
+      });
     } catch {
-      res.json({ ok: true, files: [] });
+      res.json({ ok: true, r2Configured: getR2Config().configured, files: [] });
     }
   });
+
+  // Protected Admin Cloudflare R2 configuration & CORS guide endpoint (no secrets exposed)
+  app.get('/api/admin/r2/status', requireAdminRole, (_req: AuthenticatedRequest, res: Response) => {
+    const r2Cfg = getR2Config();
+    safeSetHeader(res, 'Cache-Control', 'no-store, no-cache, must-revalidate');
+    res.json({
+      ok: true,
+      configured: r2Cfg.configured,
+      bucketName: r2Cfg.bucketName,
+      publicUrl: r2Cfg.publicUrl,
+      endpointHost: r2Cfg.endpointHost,
+      region: r2Cfg.region,
+      storageClass: r2Cfg.storageClass,
+      missingVars: r2Cfg.missingVars,
+      recommendedCors: getRecommendedR2CorsRules(),
+    });
+  });
+
+  // Protected Admin R2 Presigned PUT URL generator for direct browser-to-R2 upload with progress bar
+  app.post('/api/admin/r2/presign', requireAdminRole, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const r2Cfg = getR2Config();
+      if (!r2Cfg.configured) {
+        res.json({
+          ok: true,
+          configured: false,
+          fallbackUploadEndpoint: '/api/admin/upload',
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawName = typeof body.fileName === 'string' ? body.fileName.trim() : 'upload';
+      let rawMime = typeof body.contentType === 'string' ? body.contentType.split(';')[0].trim().toLowerCase() : '';
+      const sizeBytes = Number(body.sizeBytes || 0);
+      const rawFolder = typeof body.folder === 'string' ? body.folder.trim().toLowerCase() : '';
+
+      if (!ALLOWED_UPLOAD_MIME_EXT[rawMime]) {
+        const extMatch = rawName.toLowerCase().match(/\.([a-z0-9]+)$/);
+        const fallbackMime = extMatch?.[1] ? EXT_FALLBACK_MIME[extMatch[1]] : undefined;
+        if (fallbackMime) {
+          rawMime = fallbackMime;
+        }
+      }
+      const ext = ALLOWED_UPLOAD_MIME_EXT[rawMime];
+      if (!ext) {
+        res.status(400).json({
+          error: 'UNSUPPORTED_MEDIA_TYPE',
+          message: 'รองรับเฉพาะรูปภาพ (PNG, JPG, WEBP, GIF), วิดีโอ (MP4, WEBM, MOV, M4V) และเสียง (MP3, WAV, M4A, OGG)',
+        });
+        return;
+      }
+      if (!Number.isFinite(sizeBytes) || sizeBytes <= 0 || sizeBytes > R2_MEDIA_MAX_BYTES) {
+        res.status(400).json({
+          error: 'INVALID_FILE_SIZE',
+          message: 'ขนาดไฟล์ต้องอยู่ระหว่าง 1 ไบต์ ถึง 50 MB',
+        });
+        return;
+      }
+
+      const safeFolder =
+        rawFolder === 'fansub' || rawFolder === 'gallery' || rawFolder === 'uploads'
+          ? rawFolder
+          : '';
+      const safeBase = sanitizeBaseName(rawName);
+      const uniqueSuffix = crypto.randomBytes(4).toString('hex');
+      const filename = `${Date.now()}-${safeBase}-${uniqueSuffix}.${ext}`;
+      const candidateKey = safeFolder ? `${safeFolder}/${filename}` : filename;
+
+      const presign = await createR2PresignedPutUrl({
+        objectKey: candidateKey,
+        contentType: rawMime,
+        expiresInSeconds: 300,
+      });
+      if (!presign.ok) {
+        res.status(502).json({
+          error: presign.error,
+          message: 'ไม่สามารถสร้างลิงก์อัปโหลดตรงไปยัง Cloudflare R2 ได้',
+        });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        configured: true,
+        uploadUrl: presign.uploadUrl,
+        objectKey: presign.objectKey,
+        publicUrl: presign.publicUrl,
+        headers: presign.headers,
+        expiresIn: presign.expiresIn,
+      });
+    } catch {
+      res.status(500).json({
+        error: 'PRESIGN_FAILED',
+        message: 'ไม่สามารถสร้างลิงก์อัปโหลด Cloudflare R2 ได้',
+      });
+    }
+  });
+
+  // Verify direct browser-to-R2 PUT via HeadObject and record in Supabase media_assets table
+  app.post('/api/admin/r2/complete', requireAdminRole, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as Record<string, unknown>;
+      const rawKey = typeof body.objectKey === 'string' ? body.objectKey.trim() : '';
+      const rawMime = typeof body.contentType === 'string' ? body.contentType.split(';')[0].trim().toLowerCase() : '';
+      const safeKey = normalizeSafeR2ObjectKey(rawKey);
+      if (!safeKey) {
+        res.status(400).json({ error: 'INVALID_OBJECT_KEY', message: 'Object Key ไม่ถูกต้อง' });
+        return;
+      }
+
+      const head = await headR2Object(safeKey);
+      if (!head.exists || head.size <= 0 || head.size > R2_MEDIA_MAX_BYTES) {
+        res.status(404).json({
+          error: 'R2_OBJECT_NOT_FOUND',
+          message: 'ไม่พบไฟล์บน Cloudflare R2 หรือขนาดไฟล์ไม่ถูกต้อง',
+        });
+        return;
+      }
+
+      const publicUrl = buildR2PublicUrl(safeKey);
+      const mimeType = head.contentType || rawMime || 'application/octet-stream';
+      const mediaType = detectMediaTypeFromKeyOrMime(safeKey, mimeType);
+
+      await recordMediaAssetMetadata({
+        registryFile: r2RegistryFile,
+        supabaseClient: createServerSupabaseClient(),
+        objectKey: safeKey,
+        publicUrl,
+        mimeType,
+        sizeBytes: head.size,
+        category: safeKey.startsWith('fansub/') ? 'fansub' : 'admin',
+        uploadedBy: req.adminUser?.id || req.adminUser?.email || null,
+        source: 'r2',
+      });
+
+      void appendAdminAuditLog({
+        actorId: req.adminUser?.id || '',
+        actorEmail: req.adminUser?.email || 'admin',
+        actorRole: req.adminUser?.role || 'Admin',
+        action: 'media.upload.r2',
+        target: safeKey,
+        summary: `อัปโหลดไฟล์ไปยัง Cloudflare R2 (${safeKey})`,
+      });
+
+      res.json({
+        ok: true,
+        url: publicUrl,
+        objectKey: safeKey,
+        publicUrl,
+        mediaType,
+        size: head.size,
+        storage: 'r2',
+      });
+    } catch {
+      res.status(500).json({
+        error: 'R2_COMPLETE_FAILED',
+        message: 'ไม่สามารถยืนยันไฟล์บน Cloudflare R2 ได้',
+      });
+    }
+  });
+
+  // Delete an uploaded admin media object from Cloudflare R2 + local disk + metadata
+  const handleAdminDeleteMedia = async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<string, unknown>;
+      const rawKey =
+        typeof body.key === 'string'
+          ? body.key
+          : typeof body.objectKey === 'string'
+            ? body.objectKey
+            : typeof req.query.key === 'string'
+              ? req.query.key
+              : '';
+      const rawUrl =
+        typeof body.url === 'string'
+          ? body.url
+          : typeof req.query.url === 'string'
+            ? req.query.url
+            : '';
+
+      const objectKey =
+        (rawKey ? normalizeSafeR2ObjectKey(rawKey) : null) ||
+        (rawUrl ? extractR2ObjectKeyFromUrl(rawUrl) : null);
+
+      if (!objectKey) {
+        res.status(400).json({
+          error: 'INVALID_MEDIA_TARGET',
+          message: 'ไม่พบ Object Key หรือ URL ของไฟล์ที่ต้องการลบ',
+        });
+        return;
+      }
+
+      const targetUrl = rawUrl || (getR2Config().configured ? buildR2PublicUrl(objectKey) : `/uploads/${objectKey}`);
+      await deleteManagedMediaUrls([targetUrl, `/uploads/${objectKey}`]);
+
+      void appendAdminAuditLog({
+        actorId: req.adminUser?.id || '',
+        actorEmail: req.adminUser?.email || 'admin',
+        actorRole: req.adminUser?.role || 'Admin',
+        action: 'media.delete',
+        target: objectKey,
+        summary: `ลบไฟล์สื่อ (${objectKey})`,
+      });
+
+      res.json({ ok: true, deletedKey: objectKey });
+    } catch {
+      res.status(500).json({
+        error: 'MEDIA_DELETE_FAILED',
+        message: 'ไม่สามารถลบไฟล์สื่อได้ กรุณาลองใหม่อีกครั้ง',
+      });
+    }
+  };
+  app.delete('/api/admin/uploads', requireAdminRole, handleAdminDeleteMedia);
+  app.delete('/api/admin/r2/object', requireAdminRole, handleAdminDeleteMedia);
 
   // Protected direct file upload endpoint for images, video clips, and audio teasers (MP3/WAV/M4A/OGG)
   app.post(
@@ -6258,6 +6770,22 @@ async function startServer() {
           return;
         }
 
+        if (req.body.length > R2_MEDIA_MAX_BYTES) {
+          res.status(400).json({
+            error: 'FILE_TOO_LARGE',
+            message: 'ขนาดไฟล์ต้องไม่เกิน 50 MB',
+          });
+          return;
+        }
+
+        if (['png', 'jpg', 'webp', 'mp4', 'webm'].includes(ext) && !matchesMediaMagicBytes(req.body, ext)) {
+          res.status(400).json({
+            error: 'INVALID_MEDIA_SIGNATURE',
+            message: 'ไฟล์ไม่ถูกต้องหรือไม่ตรงกับนามสกุลไฟล์',
+          });
+          return;
+        }
+
         const safeBase = sanitizeBaseName(headerName);
         const uniqueSuffix = crypto.randomBytes(4).toString('hex');
         const filename = `${Date.now()}-${safeBase}-${uniqueSuffix}.${ext}`;
@@ -6265,12 +6793,28 @@ async function startServer() {
           ? await remuxMp4FastStart(req.body, ext)
           : req.body;
 
-        await persistUploadedMedia(filename, finalBuffer, rawMime);
+        const persisted = await persistUploadedMedia(filename, finalBuffer, rawMime, {
+          category: 'admin',
+          uploadedBy: req.adminUser?.id || req.adminUser?.email || null,
+        });
+
+        void appendAdminAuditLog({
+          actorId: req.adminUser?.id || '',
+          actorEmail: req.adminUser?.email || 'admin',
+          actorRole: req.adminUser?.role || 'Admin',
+          action: 'media.upload',
+          target: persisted.objectKey,
+          summary: `อัปโหลดไฟล์สื่อผ่าน Admin (${persisted.objectKey} · ${persisted.storage})`,
+        });
 
         res.json({
-          url: `/uploads/${filename}`,
-          mediaType: rawMime.startsWith('video/') ? 'video' : rawMime.startsWith('audio/') ? 'audio' : 'image',
+          ok: true,
+          url: persisted.url,
+          objectKey: persisted.objectKey,
+          publicUrl: persisted.publicUrl,
+          mediaType: detectMediaTypeFromKeyOrMime(filename, rawMime),
           size: finalBuffer.length,
+          storage: persisted.storage,
         });
       } catch {
         res.status(500).json({
@@ -6541,8 +7085,9 @@ async function startServer() {
         computeServerMetricsSummary(),
         readCmsStateFile(cmsStateFile).catch(() => ({} as Record<string, unknown>)),
       ]);
+      const r2Cfg = getR2Config();
       const authReady = sbConfig.hasClientConfig && sbConfig.hasServerConfig;
-      const storageReady = sbConfig.hasServerConfig && sbConfig.usesServiceRole;
+      const storageReady = r2Cfg.configured || (sbConfig.hasServerConfig && sbConfig.usesServiceRole);
       const status = authReady ? 'ok' : 'degraded';
 
       const noticesRaw = Array.isArray(cmsState.systemNotices)
@@ -6597,8 +7142,13 @@ async function startServer() {
           },
           supabaseStorage: {
             status: storageReady ? 'operational' : 'degraded',
-            label: 'Cloud Storage Sync',
+            label: r2Cfg.configured ? 'Cloudflare R2 Media Storage' : 'Cloud Storage Sync',
             configured: storageReady,
+          },
+          r2Storage: {
+            status: r2Cfg.configured ? 'operational' : 'degraded',
+            label: 'Cloudflare R2 Media CDN',
+            configured: r2Cfg.configured,
           },
           littleGalaxy: {
             status: 'operational',
@@ -7207,16 +7757,19 @@ async function startServer() {
     }
   };
 
+  const getActiveServerSupabaseAdminClient = () => {
+    if (isSupabaseCooldownActive()) return null;
+    const sbConfig = getSupabaseConfig();
+    if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) return null;
+    return createServerSupabaseClient();
+  };
+
   registerGalaxyRoutes({
     app,
     galaxyFile,
     readCloudBackedJson,
     writeJsonAtomic,
-    getSupabaseAdminClient: () => {
-      const sbConfig = getSupabaseConfig();
-      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) return null;
-      return createServerSupabaseClient();
-    },
+    getSupabaseAdminClient: getActiveServerSupabaseAdminClient,
     resolveOptionalMember: resolveOptionalGalaxyMember,
     requireAdminRole,
     getAdminFromReq: (req: Request) => {
@@ -7246,11 +7799,7 @@ async function startServer() {
     readCloudBackedJson,
     writeJsonAtomic,
     withFileLock,
-    getSupabaseAdminClient: () => {
-      const sbConfig = getSupabaseConfig();
-      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) return null;
-      return createServerSupabaseClient();
-    },
+    getSupabaseAdminClient: getActiveServerSupabaseAdminClient,
     requireAdminRole,
     getAdminFromReq: (req: Request) => {
       const a = (req as AuthenticatedRequest).adminUser;
@@ -7266,11 +7815,7 @@ async function startServer() {
     readCloudBackedJson,
     writeJsonAtomic,
     withFileLock,
-    getSupabaseAdminClient: () => {
-      const sbConfig = getSupabaseConfig();
-      if (!sbConfig.hasServerConfig || !sbConfig.usesServiceRole) return null;
-      return createServerSupabaseClient();
-    },
+    getSupabaseAdminClient: getActiveServerSupabaseAdminClient,
     requireAdminRole,
     checkRateLimit: checkFanUploadRateLimit,
     sanitizeText: sanitizeFanText,

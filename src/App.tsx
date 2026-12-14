@@ -1475,8 +1475,8 @@ function AppContent() {
           <LittleGalaxyPage onNavigateHome={handleNavigateHome} />
         </Suspense>
       ) : isFansubRoute ? (
-        <div className="relative min-h-screen bg-[#080808] text-white flex flex-col">
-          <Suspense fallback={<div className="min-h-screen bg-[#080808]" />}>
+        <div className="relative min-h-screen bg-[#0D0C12] text-[#F4F3F8] flex flex-col">
+          <Suspense fallback={<div className="min-h-screen bg-[#0D0C12]" />}>
             <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
               <FansubPage
                 pathname={pathname}
@@ -1491,9 +1491,9 @@ function AppContent() {
         pathname.startsWith('/gallery/') ? (
         <div
           key="gallery-shell"
-          className="relative min-h-screen bg-[#F7F7FA] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8]"
+          className="relative min-h-screen bg-[#FFFFFF] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8]"
         >
-          <Suspense fallback={<div className="min-h-screen bg-[#ECE9F6]/75 dark:bg-[#0D0B14]" />}>
+          <Suspense fallback={<div className="min-h-screen bg-[#FFFFFF] dark:bg-[#0D0C12]" />}>
             <RouteErrorBoundary resetKey={pathname} onResetHome={handleNavigateHome}>
               <motion.div
                 initial={hasNavigatedRef.current ? { opacity: 0.72, y: 6 } : false}
@@ -1513,7 +1513,7 @@ function AppContent() {
         </div>
       ) : (
         <div className="relative min-h-screen bg-[#FFFFFF] dark:bg-[#0D0C12] text-[#22212A] dark:text-[#F4F3F8] flex flex-col">
-          {pathname !== '/prize-guide' && <DiceBackgroundDecor />}
+          <DiceBackgroundDecor />
 
           <FloatingHeader
             currentPath={pathname}

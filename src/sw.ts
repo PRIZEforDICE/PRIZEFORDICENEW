@@ -265,22 +265,28 @@ registerRoute(
   })
 );
 
-// Cache static aistudio and uploaded image assets (never range-based video/audio streams)
+// Cache static aistudio, local /uploads, and public Cloudflare R2 CDN images (never range-based video/audio streams)
 registerRoute(
   ({ request, url }) => {
     if (request.method !== 'GET') return false;
     if (request.headers.has('authorization') || request.headers.has('range')) return false;
-    if (url.origin !== self.location.origin) return false;
     if (isPrivateOrDynamicHost(url)) return false;
+
+    const isCdnImage =
+      url.origin === 'https://cdn.prizefordice.com' &&
+      /\.(?:png|jpe?g|webp|avif|gif|ico)$/i.test(url.pathname);
+    if (isCdnImage) return true;
+
+    if (url.origin !== self.location.origin) return false;
     const isStaticImagePath =
       url.pathname.startsWith('/assets/aistudio/') || url.pathname.startsWith('/uploads/');
-    return isStaticImagePath && /\.(?:png|jpe?g|webp|gif|svg|ico)$/i.test(url.pathname);
+    return isStaticImagePath && /\.(?:png|jpe?g|webp|avif|gif|svg|ico)$/i.test(url.pathname);
   },
   new StaleWhileRevalidate({
     cacheName: 'pfd-public-images-v1',
     plugins: [
       new ExpirationPlugin({
-        maxEntries: 140,
+        maxEntries: 200,
         maxAgeSeconds: 30 * 24 * 60 * 60,
         purgeOnQuotaError: true,
       }),

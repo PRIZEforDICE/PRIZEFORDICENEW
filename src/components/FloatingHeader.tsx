@@ -415,7 +415,7 @@ export function FloatingHeader({
           {/* Zone 2: Primary Navigation + Mega Menu Trigger ONLY on All Pages */}
           <nav
             aria-label={isEn ? 'Main navigation' : 'เมนูหลัก'}
-            className="hidden lg:flex items-center justify-center gap-1 xl:gap-2 text-[13px] xl:text-sm font-medium text-[#777584] dark:text-[#A19DB2]"
+            className="hidden lg:flex items-center justify-center gap-0.5 xl:gap-1.5 text-[12.5px] xl:text-sm font-medium text-[#777584] dark:text-[#A19DB2] min-w-0"
           >
             {menuItems.map((item) => {
               const isExternal = item.href.startsWith('http');
@@ -443,7 +443,7 @@ export function FloatingHeader({
                       handleLinkClick(item.href);
                     }
                   }}
-                  className={`relative inline-flex items-center justify-center h-9 px-2 xl:px-2.5 rounded-lg leading-none transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none ${
+                  className={`relative inline-flex items-center justify-center h-9 px-1.5 xl:px-2.5 rounded-lg leading-none transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none ${
                     isActive
                       ? 'text-[#6D4AFF] dark:text-[#B9A7FF] font-semibold'
                       : 'hover:text-[#22212A] dark:hover:text-[#F4F3F8] hover:bg-[#F7F7FA]/70 dark:hover:bg-[#221B3A]/60'
@@ -454,7 +454,7 @@ export function FloatingHeader({
                     <motion.span
                       layoutId="pfd-active-nav"
                       transition={{ type: 'spring', stiffness: 360, damping: 28 }}
-                      className="absolute inset-x-2 bottom-0.5 h-[2px] rounded-full bg-[#6D4AFF]"
+                      className="absolute inset-x-1.5 xl:inset-x-2 bottom-0.5 h-[2px] rounded-full bg-[#6D4AFF]"
                     />
                   )}
                 </a>
@@ -465,7 +465,7 @@ export function FloatingHeader({
               onMouseEnter={openMegaMenu}
               onClick={() => setIsMegaOpen((prev) => !prev)}
               aria-expanded={isMegaOpen}
-              className="relative inline-flex items-center justify-center gap-1 h-9 px-2 xl:px-2.5 rounded-lg leading-none text-[#4930A8] dark:text-[#B9A7FF] hover:text-[#6D4AFF] hover:bg-[#F7F7FA]/70 dark:hover:bg-[#221B3A]/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="relative inline-flex items-center justify-center gap-1 h-9 px-1.5 xl:px-2.5 rounded-lg leading-none text-[#4930A8] dark:text-[#B9A7FF] hover:text-[#6D4AFF] hover:bg-[#F7F7FA]/70 dark:hover:bg-[#221B3A]/60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span>{isEn ? 'All Pages' : 'เมนูทั้งหมด'}</span>
               <ChevronDown
